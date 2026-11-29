@@ -405,7 +405,7 @@ button.primary:disabled { opacity: .4; cursor: default; }
 
 <script>
 /* ====================== nastavení ====================== */
-const APP_VERZE = '2026-11-28.2';
+const APP_VERZE = '2026-11-29.1';
 // Sdílené účty (Firebase). Dokud je tu null, projetí se ukládají jen v telefonu.
 const FIREBASE_CONFIG = {
   apiKey: 'AIzaSyCVpNWZjaWiFGqe9aOJgjjY_9Ri1UOc6FE',
@@ -3072,7 +3072,8 @@ if (typeof document !== 'undefined') (function () {
     const vyber = {};   // kód -> { o, skore }
     let bezCisla = 0;
     for (const o of R.obehy) {
-      const kmen = String(o.kmen).replace(/\D/g, '');
+      // kód turnusu má jen číslice -> linky s písmenem (přívozy P1, vlaky S1, XS2C…) by se slily s jinými (P1 = tramvaj 1)
+      const kmen = /^\d{1,3}$/.test(String(o.kmen).trim()) ? String(o.kmen).trim() : '';
       if (!kmen || (chci.size && !chci.has(kmen))) { if (!kmen) bezCisla++; continue; }
       const por = String(o.poradi).replace(/\D/g, '');
       if (!por) { bezCisla++; continue; }
