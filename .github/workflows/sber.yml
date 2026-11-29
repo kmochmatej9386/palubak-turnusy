@@ -1,28 +1,51 @@
 name: Sber turnusu
+# GitHub plánované spouštění (cron) silně omezuje – místo každých 15 minut běželo jen 3–4× denně, takže většina spojů chyběla.
+# Proto jeden běh sbírá ~5 h 40 min (každé 2 minuty, ukládá po ~10 minutách) a na konci spustí sám sebe znovu.
+# Cron je jen pojistka, kdyby se řetěz přerušil.
 on:
   schedule:
-    - cron: '*/15 * * * *'
+    - cron: '7 */3 * * *'
   workflow_dispatch:
 permissions:
   contents: write
+  actions: write
 concurrency:
   group: sber
   cancel-in-progress: false
 jobs:
   sber:
     runs-on: ubuntu-latest
+    timeout-minutes: 355
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 20
-      - name: Stáhnout data z Golemia
-        run: node collect.mjs
+      - name: Sbírat data z Golemia (smyčka)
         env:
           GOLEMIO_TOKEN: ${{ secrets.GOLEMIO_TOKEN }}
-      - name: Uložit změny
         run: |
           git config user.name "sber-bot"
           git config user.email "sber-bot@users.noreply.github.com"
+          konec=$(( $(date +%s) + 340*60 ))
+          posledni_ulozeni=0
+          while [ "$(date +%s)" -lt "$konec" ]; do
+            node collect.mjs || echo "sběr selhal, zkusím znovu"
+            ted=$(date +%s)
+            if [ $(( ted - posledni_ulozeni )) -ge 600 ]; then
+              git add turnusy.json
+              if ! git diff --cached --quiet; then
+                git commit -q -m "Aktualizace turnusů"
+                for i in 1 2 3 4 5; do git pull -q --rebase -X ours origin main && git push -q && break; sleep 5; done
+              fi
+              posledni_ulozeni=$ted
+            fi
+            sleep 120
+          done
           git add turnusy.json
-          git diff --cached --quiet || (git commit -m "Aktualizace turnusů" && for i in 1 2 3 4 5; do git pull --rebase origin main && git push && break; sleep 5; done)
+          if ! git diff --cached --quiet; then git commit -q -m "Aktualizace turnusů"; for i in 1 2 3 4 5; do git pull -q --rebase -X ours origin main && git push -q && break; sleep 5; done; fi
+      - name: Spustit další běh
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run sber.yml --ref main -R ${{ github.repository }}
