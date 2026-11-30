@@ -406,7 +406,7 @@ button.primary:disabled { opacity: .4; cursor: default; }
 
 <script>
 /* ====================== nastavení ====================== */
-const APP_VERZE = '2026-11-30.6';
+const APP_VERZE = '2026-11-30.7';
 // Sdílené účty (Firebase). Dokud je tu null, projetí se ukládají jen v telefonu.
 const FIREBASE_CONFIG = {
   apiKey: 'AIzaSyCVpNWZjaWiFGqe9aOJgjjY_9Ri1UOc6FE',
@@ -3004,7 +3004,7 @@ if (typeof document !== 'undefined') (function () {
     }
     return vjrSousedi.has(vjrNorm(a) + '|' + vjrNorm(b));
   }
-  const VJR_DEPA = ['MO', 'PA', 'SA'];   // vozovny s Depem a Vraty (Depo → Vrata 3 min, Vrata → 1. zastávka 1 min, Vrata → Depo 10 min)
+  const VJR_DEPA = ['HL', 'KO', 'MO', 'PA', 'SA', 'SE', 'VO', 'ŽI'];   // Depo → Vrata 3 min, Vrata → 1. zastávka 1 min; zátah: zastávka → Vrata 1 min (u vynechaného úseku = příjezd), Vrata → Depo 10 min
   const vjrVozovnaZastavky = (jm) => { const m = String(jm || '').match(/^vozovna\s+(.+)$/i); if (!m) return null; return Object.keys(VJR_VOZOVNY).find((k) => vjrNorm(VJR_VOZOVNY[k]) === vjrNorm(m[1])) || null; };
   // plná trasa linky = nejčastější dvojice konečných (oběma směry)
   const vjrPar = (x) => [vjrNorm(x.z), vjrNorm(x.do)].sort().join('|');
@@ -3070,7 +3070,7 @@ if (typeof document !== 'undefined') (function () {
         out.spoje[sp[0]] = { ...P, t, z: t[0][0], odj: odj(t[0]) };
       } else if (j === 0 || j < 0) {
         const t0 = odj(P.t[0]); tVyj = VJR_DEPA.includes(vozP) ? t0 - 4 : t0;
-        vyjezd = (VJR_DEPA.includes(vozP) ? [`Depo ${vozP} ${c(t0 - 4)}`, `Vrata ${vozP} ${c(t0 - 1)}`] : [`Vozovna ${vozP} ${c(t0)}`]).join(' - ') + (vjrNorm(P.z) === vjrNorm('Vozovna ' + VJR_VOZOVNY[vozP]) ? '' : ` - ${usek(P.t[0], odj)}`);
+        vyjezd = (VJR_DEPA.includes(vozP) ? [`Depo ${vozP} ${c(t0 - 4)}`, `Vrata ${vozP} ${c(t0 - 1)}`] : [`Vozovna ${vozP} ${c(t0)}`]).join(' - ') + ` - ${usek(P.t[0], odj)}`;   // první zastávka trasy (i když je to sama vozovna)
       }
     }
     if (!vyjezd) {
@@ -3113,7 +3113,8 @@ if (typeof document !== 'undefined') (function () {
         } catch (e) { console.warn(e); }
         const body = vjrBody(kt.slice(j), prij).map((q) => usek(q, prij));
         zatazeni = [usek(kt[j], odj), ...body, ...konec].join(' - ');
-      } else zatazeni = [`${K.do} ${c(tk)}`, ...konec.slice(VJR_DEPA.includes(vozK) ? 1 : 1)].join(' - ');
+      } else zatazeni = (VJR_DEPA.includes(vozK) ? [`${K.do} ${c(tk)}`, `Vrata ${vozK} ${c(tk + 1)}`, `Depo ${vozK} ${c(tk + 11)}`] : [`${K.do} ${c(tk)}`, ...konec]).join(' - ');
+      if (VJR_DEPA.includes(vozK) && !(j > 0 && j < kt.length - 1)) tZat = tk + 11;
     }
     if (!zatazeni) {
       tZat = provKod && VJR_DEPA.includes(provKod) ? K.prij + 20 : K.prij + 10;
