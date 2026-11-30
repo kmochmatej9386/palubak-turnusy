@@ -406,7 +406,7 @@ button.primary:disabled { opacity: .4; cursor: default; }
 
 <script>
 /* ====================== nastavení ====================== */
-const APP_VERZE = '2026-11-30.14';
+const APP_VERZE = '2026-11-30.15';
 // Sdílené účty (Firebase). Dokud je tu null, projetí se ukládají jen v telefonu.
 const FIREBASE_CONFIG = {
   apiKey: 'AIzaSyCVpNWZjaWiFGqe9aOJgjjY_9Ri1UOc6FE',
@@ -571,6 +571,7 @@ const turnusNahrada = new Map();     // trip_id -> čas odjezdu staré verze (k 
 // Platí pro všechny verze spoje; když ho Golemio jednou nahlásí, má přednost.
 const TURNUS_RUCNE = {
   '809_8014': [7],   // X9 15:46 Vozovna Žižkov → Nákladové nádraží Žižkov, mezi spoji 15:30 a 16:02 oběhu X9/7
+  '368_719': [33],   // 368 13:07 Líbeznice,II → Zlonín (před stejným spojem 14:02 oběhu 368/33)
 };
 function najdiTurnus(turnusy, tid) {
   if (!turnusy) return null;
