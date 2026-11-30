@@ -406,7 +406,7 @@ button.primary:disabled { opacity: .4; cursor: default; }
 
 <script>
 /* ====================== nastavení ====================== */
-const APP_VERZE = '2026-11-30.12';
+const APP_VERZE = '2026-11-30.13';
 // Sdílené účty (Firebase). Dokud je tu null, projetí se ukládají jen v telefonu.
 const FIREBASE_CONFIG = {
   apiKey: 'AIzaSyCVpNWZjaWiFGqe9aOJgjjY_9Ri1UOc6FE',
@@ -754,6 +754,7 @@ async function zpracuj(blob, turnusy, odData, progress = () => {}) {
   // Golemio označuje průjezdné oběhy podle linky, na které vůz zrovna jede (ve všední den 174+352+301 jako „352/x“).
   // Když v oběhu převažují spoje jiné linky, která je s kmenovou propojená návaznými spoji (block_id), je kmenová ta převažující.
   {
+    const KMEN_PEVNY = { 186: '396' };   // spoje 186 navazují na 396 („a dále jako 396“), Golemio je vede jako oběhy 396
     const parLinek = new Set();
     for (const tids of bloky.values()) {
       const ls = [...new Set(tids.map((t) => String(t).split('_')[0]))];
@@ -764,6 +765,8 @@ async function zpracuj(blob, turnusy, odData, progress = () => {}) {
       const c = new Map();
       for (const t of g.tids) c.set(spoje[t].linka, (c.get(spoje[t].linka) || 0) + 1);
       const [nej, n] = [...c.entries()].sort((a, b) => b[1] - a[1])[0];
+      const pevny = KMEN_PEVNY[nej];   // výjimka: linka jede v oběhu jiné linky, i když v něm převažuje (186 → oběhy 396)
+      if (pevny) { if (g.kmen !== pevny && g.tids.some((t) => spoje[t].linka === pevny)) prejmenuj.push([k, g, pevny]); continue; }
       if (nej !== g.kmen && n * 2 > g.tids.length && parLinek.has(g.kmen + '|' + nej)) prejmenuj.push([k, g, nej]);
     }
     for (const [k, g, nej] of prejmenuj) {
