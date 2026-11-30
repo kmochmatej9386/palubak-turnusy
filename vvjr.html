@@ -406,7 +406,7 @@ button.primary:disabled { opacity: .4; cursor: default; }
 
 <script>
 /* ====================== nastavení ====================== */
-const APP_VERZE = '2026-11-30.5';
+const APP_VERZE = '2026-11-30.6';
 // Sdílené účty (Firebase). Dokud je tu null, projetí se ukládají jen v telefonu.
 const FIREBASE_CONFIG = {
   apiKey: 'AIzaSyCVpNWZjaWiFGqe9aOJgjjY_9Ri1UOc6FE',
@@ -1141,7 +1141,7 @@ function vjrPdf(o, spoje, opt = {}) {
   const SIP_NAHORU = [[909, 999], [909, 739], [600, 999], [600, -121], [399, -121], [399, 999], [90, 739], [90, 999], [500, 1350]];
   const SIP_DOLU = [[500, -121], [90, 219], [90, 489], [399, 219], [399, 1350], [600, 1350], [600, 219], [909, 489], [909, 219]];
   // tučná šipka v kurzívě (kód hlásiče)
-  const SIPK_NAHORU = [[1060, 820], [1060, 520], [730, 800], [730, -100], [270, -100], [270, 800], [-60, 520], [-60, 820], [500, 1400]];
+  const SIPK_NAHORU = [[960, 860], [960, 620], [630, 870], [630, -100], [370, -100], [370, 870], [40, 620], [40, 860], [500, 1400]];
   function sipkaKurziva(x, yb, dolu, pt, barva = 255) {
     const k = pt / 2048, sk = 0.21;
     const b = SIPK_NAHORU.map(([ux, uy]) => { const yy = dolu ? 1300 - uy : uy; return [x + ux * k + yy * k * sk, yb - yy * k]; });
