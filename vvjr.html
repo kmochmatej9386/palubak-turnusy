@@ -406,7 +406,7 @@ button.primary:disabled { opacity: .4; cursor: default; }
 
 <script>
 /* ====================== nastavení ====================== */
-const APP_VERZE = '2026-11-30.7';
+const APP_VERZE = '2026-11-30.8';
 // Sdílené účty (Firebase). Dokud je tu null, projetí se ukládají jen v telefonu.
 const FIREBASE_CONFIG = {
   apiKey: 'AIzaSyCVpNWZjaWiFGqe9aOJgjjY_9Ri1UOc6FE',
@@ -1064,6 +1064,9 @@ function vjrProrid(sada, MEZ = 4) {
   const sl = Object.values(sada.sloupce);
   for (const s of sl) { if (s.zkr) { if (s.prvniRadek >= 0) nech[s.prvniRadek] = true; continue; } if (s.min >= 0 && s.min < n) nech[s.min] = true; if (s.max >= 0) nech[s.max] = true; }   // zkr = zátahový spoj: konec jen v časovém bodě tabulky
   const zaklad = sl.slice().sort((a, b) => b.casy.filter((x) => x != null).length - a.casy.filter((x) => x != null).length)[0];
+  // časový bod jen na zastávce, kde se staví v obou směrech (jinak by v protisměru byly samé "--")
+  const smery = new Set(sl.map((s) => s.smer));
+  const obaSmery = (r) => smery.size < 2 || [...smery].every((d) => sl.some((s) => s.smer === d && s.casy[r] != null));
   if (zaklad) {
     let t0 = null;
     for (let r = 0; r < n; r++) {
@@ -1073,7 +1076,7 @@ function vjrProrid(sada, MEZ = 4) {
       let dalsiPovinny = null;
       for (let q = r + 1; q < n; q++) if (nech[q] && zaklad.casy[q] != null) { dalsiPovinny = zaklad.casy[q]; break; }
       if (nech[r] || t0 == null) { nech[r] = true; t0 = c; continue; }
-      if (Math.abs(c - t0) >= MEZ && (dalsiPovinny == null || Math.abs(dalsiPovinny - c) >= 2)) { nech[r] = true; t0 = c; }
+      if (Math.abs(c - t0) >= MEZ && obaSmery(r) && (dalsiPovinny == null || Math.abs(dalsiPovinny - c) >= 2)) { nech[r] = true; t0 = c; }
     }
   }
   const mapa = [];
