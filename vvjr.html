@@ -406,7 +406,7 @@ button.primary:disabled { opacity: .4; cursor: default; }
 
 <script>
 /* ====================== nastavení ====================== */
-const APP_VERZE = '2026-11-30.9';
+const APP_VERZE = '2026-11-30.10';
 // Sdílené účty (Firebase). Dokud je tu null, projetí se ukládají jen v telefonu.
 const FIREBASE_CONFIG = {
   apiKey: 'AIzaSyCVpNWZjaWiFGqe9aOJgjjY_9Ri1UOc6FE',
@@ -1307,6 +1307,7 @@ function vjrPdf(o, spoje, opt = {}) {
           const [rod, pt, xr] = tucne ? S.tucne : S.cas;
           sipka(x + S.sip[0], yb, s.smer === 1, S.sip[1]);
           f(rod, pt, tucne ? 'bold' : 'normal'); txt(vjrCas(cas), x + xr, yb, 'right');
+          if (spoje[t].manip) { f('A', pt * 0.75); txt('M', x + xr + 3, yb); }   // manipulační spoj
         });
         const kod = opt.kody && opt.kody[t];
         if (kod && s.prvniRadek >= 0) {
@@ -3046,6 +3047,17 @@ if (typeof document !== 'undefined') (function () {
   }
   // výjezd, manipulační přejezdy a zatažení podle spojů oběhu; u tramvají se výjezdový/zátahový úsek mimo běžnou trasu
   // z tabulky vypouští a píše se do řádku Výjezd/Zatažení (Depo – Vrata – body – první zastávka běžné trasy)
+  // manipulační zátahy/výjezdy: z těchto konečných jede vůz do vozovny bez cestujících (minuty jízdy konečná → vrata, odhad)
+  const VJR_MANIP = { HL: { 'Starý Hloubětín': 3, 'Lehovec': 8 }, KO: { 'Sídliště Ďáblice': 8 }, MO: { 'Radlická': 17 },
+    SA: { 'Zahradní Město': 6, 'Nádraží Hostivař': 10, 'Ústřední dílny DP': 6 }, VO: { 'Dědina': 10, 'Divoká Šárka': 5 }, 'ŽI': { 'Spojovací': 5 } };
+  function vjrManipVoz(jm) {
+    for (const [voz, k] of Object.entries(VJR_MANIP)) for (const [z, d] of Object.entries(k)) if (vjrNorm(z) === vjrNorm(jm)) return { voz, d, z };
+    return null;
+  }
+  function vjrZatahKod(voz, konecna) {
+    const tab = VJR_ZATAH[VJR_VOZ_CISLO[voz]] || {}, z = vjrNorm(konecna);
+    return Object.keys(tab).find((c) => { const n = vjrNorm(tab[c]); return n === z || z.startsWith(n + ' ') || n.startsWith(z + ' '); }) || '0000';
+  }
   function vjrTrasy(o, prov) {
     const sp = o.s.filter((t) => R.spoje[t]).slice().sort((a, b) => R.spoje[a].odj - R.spoje[b].odj);
     const out = [];
@@ -3077,13 +3089,19 @@ if (typeof document !== 'undefined') (function () {
         vyjezd = (VJR_DEPA.includes(vozP) ? [`Depo ${vozP} ${c(t0 - 4)}`, `Vrata ${vozP} ${c(t0 - 1)}`] : [`Vozovna ${vozP} ${c(t0)}`]).join(' - ') + ` - ${usek(P.t[0], odj)}`;   // první zastávka trasy (i když je to sama vozovna)
       }
     }
+    let nadpisVyj = 'Výjezd';
+    const mP = !vyjezd && tram && vjrManipVoz(P.z);
+    if (mP) {   // manipulační výjezd z vozovny na konečnou
+      const prijezd = P.odj - 3, vrata = prijezd - mP.d; tVyj = vrata - 3; nadpisVyj = 'Výjezd (M)';
+      vyjezd = `Depo ${mP.voz} ${c(vrata - 3)} - Vrata ${mP.voz} ${c(vrata)} - ${P.z} ${c(prijezd)}`;
+    }
     if (!vyjezd) {
       tVyj = P.odj - 20;
       vyjezd = provKod && VJR_DEPA.includes(provKod)
         ? `Depo ${provKod} ${c(P.odj - 20)} - Vrata ${provKod} ${c(P.odj - 17)} - ${P.z} ${c(P.odj - 10)}`
         : `${misto} ${c(P.odj - 20)} - ${P.z} ${c(P.odj - 10)}`;
     }
-    out.push({ nadpis: 'Výjezd', tid: sp[0], text: vyjezd });
+    out.push({ nadpis: nadpisVyj, tid: sp[0], text: vyjezd });
     for (let i = 1; i < sp.length; i++) {
       const a = R.spoje[sp[i - 1]], b = R.spoje[sp[i]];
       if (a.blok && a.blok === b.blok) continue;   // vůz pokračuje jako navazující spoj (jiná linka), není to přejezd
@@ -3120,15 +3138,24 @@ if (typeof document !== 'undefined') (function () {
       } else zatazeni = (VJR_DEPA.includes(vozK) ? [`${K.do} ${c(tk)}`, `Vrata ${vozK} ${c(tk + 1)}`, `Depo ${vozK} ${c(tk + 11)}`] : [`${K.do} ${c(tk)}`, ...konec]).join(' - ');
       if (VJR_DEPA.includes(vozK) && !(j > 0 && j < kt.length - 1)) tZat = tk + 11;
     }
+    let nadpisZat = 'Zatažení', zatOd = K.prij;
+    const mK = !zatazeni && tram && vjrManipVoz(K.do);
+    if (mK) {   // manipulační zátah: z konečné bez cestujících do vozovny; v tabulce sloupec s odjezdem z konečné (M) a zátahovým kódem
+      const dep = K.prij + 3, vrata = dep + mK.d; tZat = vrata + 10; zatOd = dep; nadpisZat = 'Zatažení (M)';
+      zatazeni = `${K.do} ${c(dep)} - Vrata ${mK.voz} ${c(vrata)} - Depo ${mK.voz} ${c(vrata + 10)}`;
+      const tidM = 'M:' + sp[sp.length - 1];
+      out.spoje[tidM] = { linka: K.linka, dopravce: K.dopravce, z: K.do, do: K.do, odj: dep, prij: dep, t: [[K.do, dep, dep]], manip: 1, blok: '' };
+      out.extra = [tidM]; out.kody = { [tidM]: vjrZatahKod(mK.voz, K.do) };
+    }
     if (!zatazeni) {
       tZat = provKod && VJR_DEPA.includes(provKod) ? K.prij + 20 : K.prij + 10;
       zatazeni = provKod && VJR_DEPA.includes(provKod)
         ? `${K.do} ${c(K.prij)} - Vrata ${provKod} ${c(K.prij + 10)} - Depo ${provKod} ${c(K.prij + 20)}`
         : `${K.do} ${c(K.prij)} - ${misto} ${c(K.prij + 10)}`;
     }
-    out.push({ nadpis: 'Zatažení', tid: sp[sp.length - 1], text: zatazeni });
+    out.push({ nadpis: nadpisZat, tid: out.extra ? out.extra[0] : sp[sp.length - 1], text: zatazeni });
     // směny: délka (od přípravy 20 min před výjezdem do 10 min po zatažení, rozdělená střídáním), doba řízení (spoje + manipulace), neřízení (přestávky)
-    const jizdy = [[tVyj, P.odj], [K.prij, tZat]];
+    const jizdy = [[tVyj, mP ? P.odj - 3 : P.odj], [zatOd, tZat]];
     for (let i = 0; i < sp.length; i++) {
       const x = R.spoje[sp[i]]; jizdy.push([x.odj, x.prij]);
       if (i) { const a = R.spoje[sp[i - 1]]; if (!(a.blok && a.blok === x.blok) && vjrNorm(a.do) !== vjrNorm(x.z) && !vjrJsouSousedi(a.do, x.z) && x.odj > a.prij) jizdy.push([a.prij, x.odj]); }
@@ -3203,7 +3230,7 @@ if (typeof document !== 'undefined') (function () {
     if (!sp.length) return '';
     const mimo = (x, jm) => { const k = vjrVozovnaZastavky(jm); return k && !vjrPlnyPar(x.linka).split('|').includes(vjrNorm(jm)) ? k : null; };
     const P = R.spoje[sp[0]], K = R.spoje[sp[sp.length - 1]];
-    let k = mimo(K, K.do) || mimo(P, P.z);
+    let k = mimo(K, K.do) || mimo(P, P.z) || (vjrManipVoz(K.do) || {}).voz || (vjrManipVoz(P.z) || {}).voz;
     if (!k) for (const t of sp.slice().reverse()) { const x = R.spoje[t]; k = mimo(x, x.do) || mimo(x, x.z); if (k) break; }
     if (!k) k = vjrVozovnaZastavky(K.do) || vjrVozovnaZastavky(P.z);
     return k ? 'Vozovna ' + k : '';
@@ -3331,7 +3358,9 @@ if (typeof document !== 'undefined') (function () {
       opt.firma = o.vjrFirma || 'Dopravní podnik hlavního města Prahy a.s.';
       await vjrNactiKnihovny();
       const nahr = opt.trasy.spoje || {};
-      const doc = vjrPdf(o, new Proxy(R.spoje, { get: (cil, k) => nahr[k] || cil[k] }), opt);
+      if (opt.trasy.kody) opt.kody = { ...(opt.kody || {}), ...opt.trasy.kody };
+      const o2 = opt.trasy.extra ? { ...o, s: [...o.s, ...opt.trasy.extra] } : o;   // sloupec manipulačního zátahu
+      const doc = vjrPdf(o2, new Proxy(R.spoje, { get: (cil, k) => nahr[k] || cil[k] }), opt);
       const typ = { 'Pracovní den': 'PD', 'Sobota+Neděle': 'SONE', 'Sobota': 'SO', 'Neděle': 'NE' }[vjrTypDne(o.maska)] || 'X';
       const jm = `VJR_${o.kmen}_${o.poradi}_${typ}${opt.platiOd ? '_' + opt.platiOd.replace(/\s/g, '') : ''}.pdf`.replace(/[\/\\:*?"<>|]/g, '_');
       doc.save(jm);
