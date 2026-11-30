@@ -218,6 +218,7 @@ button.primary:disabled { opacity: .4; cursor: default; }
       <input class="pole" id="vjrProv" list="vjrProvSeznam" placeholder="Provozovna / vozovna">
       <datalist id="vjrProvSeznam"></datalist>
       <input class="pole" id="vjrTyp" placeholder="Typ vozu (např. SdN /G/)">
+      <input class="pole" id="vjrStr" placeholder="Střídání – čas (např. 16:22), prázdné = jedna směna" inputmode="numeric">
       <input class="pole" id="vjrOd" placeholder="Platí od">
       <div class="tsub" id="vjrTrasy"></div>
       <textarea class="pole" id="vjrPozn" rows="2" placeholder="Poznámky"></textarea>
@@ -405,7 +406,7 @@ button.primary:disabled { opacity: .4; cursor: default; }
 
 <script>
 /* ====================== nastavení ====================== */
-const APP_VERZE = '2026-11-30.2';
+const APP_VERZE = '2026-11-30.4';
 // Sdílené účty (Firebase). Dokud je tu null, projetí se ukládají jen v telefonu.
 const FIREBASE_CONFIG = {
   apiKey: 'AIzaSyCVpNWZjaWiFGqe9aOJgjjY_9Ri1UOc6FE',
@@ -772,6 +773,40 @@ async function zpracuj(blob, turnusy, odData, progress = () => {}) {
       else poDnech.set(k2, { ...g, kmen: nej });
     }
   }
+  // Spoje po půlnoci (do 4:00), které navazují na noční konec oběhu předchozího dne, patří k oběhu toho předchozího dne
+  // (např. nedělní spoj v 0:02 jede vůz sobotního oběhu). V předchozím dni se vedou jako kopie s časem 24:xx (id „…~1“).
+  {
+    const POSUN = '~1';
+    for (const [k, g] of [...poDnech]) {
+      if (g.d === 0) continue;
+      const pred = poDnech.get(`${g.kmen}\u0000${g.poradi}\u0000${g.d - 1}`);
+      if (!pred) continue;
+      const casne = g.tids.filter((t) => spoje[t].odj < 240).sort((a, b) => spoje[a].odj - spoje[b].odj);
+      if (!casne.length) continue;
+      let konec = Math.max(...pred.tids.map((t) => spoje[t].prij));
+      if (konec < 1260) continue;                      // předchozí den nekončí pozdě večer (před 21:00) -> nenavazuje
+      const presun = [];
+      for (const t of casne) {
+        const x = spoje[t];
+        if (x.odj + 1440 - konec < -5 || x.odj + 1440 - konec > 90) break;
+        presun.push(t); konec = x.prij + 1440;
+      }
+      if (!presun.length) continue;
+      // co zůstane v dni d: další spoj až po dlouhé pauze (vůz mezitím stojí) – jinak jde o celonoční oběh dne d, nic nepřesouvat
+      const zbytek = g.tids.filter((t) => !presun.includes(t)).sort((a, b) => spoje[a].odj - spoje[b].odj);
+      if (zbytek.length && spoje[zbytek[0]].odj - spoje[presun[presun.length - 1]].prij < 60) continue;
+      for (const t of presun) {
+        const id = t + POSUN;
+        if (!spoje[id]) {
+          const x = spoje[t], p = (m) => m == null ? m : m + 1440;
+          spoje[id] = { ...x, t: x.t.map(([j, a, b]) => [j, p(a), p(b)]), odj: x.odj + 1440, prij: x.prij + 1440, posun: 1, puvodni: t };
+        }
+        if (!pred.tids.includes(id)) pred.tids.push(id);
+      }
+      g.tids = zbytek;
+      if (!g.tids.length) poDnech.delete(k);
+    }
+  }
   const obehy = new Map();
   for (const g of poDnech.values()) {
     g.tids.sort((a, b) => spoje[a].odj - spoje[b].odj || spoje[a].prij - spoje[b].prij);
@@ -785,7 +820,9 @@ async function zpracuj(blob, turnusy, odData, progress = () => {}) {
     for (const tid of o.s) {
       const k = kal[spoje[tid].sid];
       if (!k) { m = null; break; }
-      m = m.map((b, i) => b && k.m[i]);
+      // spoj přesunutý do předchozího dne: jeho dny jízdy o den dřív
+      const km = spoje[tid].posun ? k.m.map((_, i) => k.m[(i + 1) % 7]) : k.m;
+      m = m.map((b, i) => b && km[i]);
     }
     if (!m || !m.some(Boolean)) { m = Array(7).fill(false); for (const i of o.data) m[dny[i].wd] = true; }
     o.maska = m;
@@ -883,7 +920,7 @@ function textVVJR(o, spoje, vybrane, live, chciDopravce, chciVuz, html = false) 
   if (!sel.length) return '';
   const e = html ? escHtml : (x) => String(x);
   const lo0 = (live && live.obeh[o.o.toUpperCase()]) || { vozy: [], dopravci: [] };
-  const vuzSpoje = (t) => bezChyb(o.o, provozniDen(), (live && (live.trip[t] || (live.hist || {})[t])) || ZAZN[t] || null);
+  const vuzSpoje = (t) => { t = String(t).split('~')[0]; return bezChyb(o.o, provozniDen(), (live && (live.trip[t] || (live.hist || {})[t])) || ZAZN[t] || null); };
   const zeSpoju = (i) => [...new Set(sel.map(vuzSpoje).filter(Boolean)
     .flatMap((x) => i === 0 ? String(x[0] || '').split('+') : [x[i]]).filter(Boolean))];
   const vz = zeSpoju(0), dp = zeSpoju(1);
@@ -1272,15 +1309,14 @@ function vjrPdf(o, spoje, opt = {}) {
         if (kod && s.prvniRadek >= 0) {
           // kód hlásiče: černý štítek, bílé tučné písmo v kurzívě i se šipkou, v řádku hned u výchozí zastávky (↓ nad ní, ↑ pod ní)
           const g = prvniZast + m[s.prvniRadek] + (s.smer === 1 ? -1 : 1);
-          doc.setFillColor(0); doc.rect(x + 0.6, rTop(g) + 1.0, S.sw - 1.2, S.rv - 2.4, 'F');
-          const pt = tram ? 14 : 11, yb = rTop(g) + (tram ? 12.3 : 10.9);
-          f('A', pt, 'bolditalic');
-          doc.setCharSpace && doc.setCharSpace(0.4);
-          const w = sirka(kod) + kod.length * 0.4, sw = pt * 0.62, x0 = x + S.sw / 2 - (w + sw + pt * 0.45) / 2;
+          // jako v originálu: štítek začíná u šipek časů, šipka na místě šipky času, číslice od začátku času (písmo jako tučný čas)
+          const bx = x + S.sip[0] - 2.2;
+          doc.setFillColor(0); doc.rect(bx, rTop(g) + 0.9, x + S.sw - 0.6 - bx, S.rv - 1.8, 'F');
+          const [, pt, xr] = S.tucne, yb = rTop(g) + S.base;
+          const x1 = x + S.sip[0] + 0.6 + S.sip[1] * 1.15;   // mezera za šipkou jako v originálu
           doc.setTextColor(255);
-          sipkaKurziva(x0, yb, s.smer === 1, pt);
-          txt(kod, x0 + sw + pt * 0.45, yb);
-          doc.setCharSpace && doc.setCharSpace(0);
+          sipkaKurziva(x + S.sip[0] + 0.2, yb, s.smer === 1, S.sip[1] * 1.15);
+          f('A', pt, 'bolditalic'); txt(kod, x1, yb);
           doc.setTextColor(0); doc.setFillColor(0);
           if (g < prvniZast || g >= prvniZast + b.radky.length) {   // popisek jen v prázdném řádku (ne přes název zastávky)
             f('A', S.zast); txt('kód hlásiče', S.x0 - 6, rTop(g) + S.base, 'right');
@@ -1308,6 +1344,16 @@ function vjrPdf(o, spoje, opt = {}) {
       const tx = [116.95, 231.55, 346.85, 461.45], ty = [699.75, 728.85, 743.35, 757.85];
       for (const xx of tx) cara(xx, 699.75, xx, VNITR_DOLE, 0.3);
       for (const yy of ty) cara(117, yy, XP, yy, 0.3);
+      if (opt.smeny) {
+        const st = (i) => (tx[i] + (tx[i + 1] || XP)) / 2;
+        f('A', 10); ['Délka směny', 'Doba řízení', 'Doba neřízení'].forEach((h, i) => txt(h, st(i + 1), 717.5, 'center'));
+        const radky = opt.smeny.length === 2 ? [opt.smeny[0], null, opt.smeny[1]] : opt.smeny;
+        radky.forEach((r, i) => {
+          if (!r) return;
+          const yb = ty[i + 1] + 10.6;
+          txt(r.nazev, st(0), yb, 'center'); txt(r.delka, st(1), yb, 'center'); txt(r.rizeni, st(2), yb, 'center'); txt(r.nerizeni, st(3), yb, 'center');
+        });
+      }
       }
     }
     f('A', 9); txt('Vytištěno ' + vjrTisk(ted, true), 297.5, 838.2, 'center');
@@ -1650,6 +1696,7 @@ if (typeof document !== 'undefined') (function () {
     $('kopirovat').addEventListener('click', kopiruj);
     $('vjrBtn').addEventListener('click', vjrExport);
     $('vjrProv').addEventListener('input', vjrUkazTrasy);
+    $('vjrStr').addEventListener('input', vjrUkazTrasy);
     $('vjrPismaBtn').addEventListener('click', () => $('vjrPismaSoubor').click());
     $('vjrPismaSoubor').addEventListener('change', vjrNahratPisma);
     $('vjrPismaSmazat').addEventListener('click', async () => { await idb.set('vjrVlastniPisma', null); vjrFonty = null; vjrPismaInfo(); });
@@ -2841,7 +2888,7 @@ if (typeof document !== 'undefined') (function () {
     if (live && lo && proc === 'hledám…') $('obehLive').innerHTML += ' · <span>dohledávám vozy u spojů…</span>';
     const otevrene = new Set([...document.querySelectorAll('.trip.open')].map((e) => e.dataset.t));
     $('spoje').innerHTML = obeh.s.map((tid) => {
-      const s = S[tid], vTed = live && live.trip[tid], vH = live && live.hist && live.hist[tid], vZ = ZAZN[tid], v = bezChyb(obeh.o, provozniDen(), vTed || vH || vZ);
+      const s = S[tid], zt = String(tid).split('~')[0], vTed = live && live.trip[zt], vH = live && live.hist && live.hist[zt], vZ = ZAZN[zt], v = bezChyb(obeh.o, provozniDen(), vTed || vH || vZ);
       const sub = v ? [vTed ? 'teď jede' : (!vH && vZ ? 'zaznamenáno ' + esc(vZ[2] || '') : ''), v[0] ? 'vůz ' + String(v[0]).split('+').map(odkazVozu).join('+') : '', v[1] ? esc(v[1]) : ''].filter(Boolean).join(' · ') : '';
       const op = otevrene.has(tid);
       return `<div class="trip${op ? ' open' : ''}" data-t="${esc(tid)}">
@@ -2889,7 +2936,7 @@ if (typeof document !== 'undefined') (function () {
   const aktualniHtml = () => obeh ? textVVJR(obeh, R.spoje, vybrane, live, $('optDopravce').checked, $('optVuz').checked, true) : '';
 
   /* ---------- export VJŘ do PDF ---------- */
-  const VJR_POLE = { vjrTyp: 'typVozu', vjrOd: 'platiOd', vjrPozn: 'poznamky' };
+  const VJR_POLE = { vjrTyp: 'typVozu', vjrOd: 'platiOd', vjrPozn: 'poznamky', vjrStr: 'stridani' };
   const VJR_VOZOVNY = { HL: 'Hloubětín', KO: 'Kobylisy', MO: 'Motol', PA: 'Pankrác', SA: 'Strašnice', SE: 'Střešovice', VO: 'Vokovice', 'ŽI': 'Žižkov' };
   const VJR_GARAZE_DPP = ['Hostivař', 'Kačerov', 'Klíčov', 'Řepy'];
   // zkratky dopravců z Golemia -> název do hlavičky VJŘ
@@ -2916,7 +2963,7 @@ if (typeof document !== 'undefined') (function () {
   // nejčastější dopravce oběhu: živá data / dnešní záznam, jinak historie vypravení
   async function vjrDopravce(o) {
     const c = new Map(), pridej = (r) => { if (r && r[1]) c.set(r[1], (c.get(r[1]) || 0) + 1); };
-    for (const t of o.s) pridej((live && (live.trip[t] || (live.hist || {})[t])) || ZAZN[t]);
+    for (const t0 of o.s) { const t = String(t0).split('~')[0]; pridej((live && (live.trip[t] || (live.hist || {})[t])) || ZAZN[t]); }
     if (!c.size) {
       const data = await nactiVyp(kmenObehu(o)), por = porObehu(o);
       if (data) for (const den of Object.values(data)) if (den[por]) for (const r of Object.values(den[por])) pridej(r);
@@ -3006,6 +3053,7 @@ if (typeof document !== 'undefined') (function () {
     const tram = vjrJeTram(o);
     const provKod = tram ? (Object.keys(VJR_VOZOVNY).find((k) => 'Vozovna ' + k === prov.text) || null) : null;
     const usek = (q, cas) => `${q[0]} ${c(cas(q))}`;
+    let tVyj = null, tZat = null;   // odjezd z depa/vozovny a příjezd do depa/vozovny (min)
     const prij = (q) => q[1] ?? q[2], odj = (q) => q[2] ?? q[1];
     // výjezd
     let vyjezd = null;
@@ -3014,18 +3062,19 @@ if (typeof document !== 'undefined') (function () {
       const bez = vjrBeznaTrasa(P.linka);
       const j = P.t.findIndex((q) => bez.has(vjrNorm(q[0])));
       if (j > 0 && j < P.t.length - 1) {
-        const t0 = odj(P.t[0]);
+        const t0 = odj(P.t[0]); tVyj = VJR_DEPA.includes(vozP) ? t0 - 4 : t0;
         const zac = VJR_DEPA.includes(vozP) ? [`Depo ${vozP} ${c(t0 - 4)}`, `Vrata ${vozP} ${c(t0 - 1)}`] : [`Vozovna ${vozP} ${c(t0)}`];
         const body = vjrBody(P.t.slice(0, j + 1), odj).map((q) => usek(q, odj));
         vyjezd = [...zac, ...body, usek(P.t[j], odj)].join(' - ');
         const t = P.t.slice(j);
         out.spoje[sp[0]] = { ...P, t, z: t[0][0], odj: odj(t[0]) };
       } else if (j === 0 || j < 0) {
-        const t0 = odj(P.t[0]);
+        const t0 = odj(P.t[0]); tVyj = VJR_DEPA.includes(vozP) ? t0 - 4 : t0;
         vyjezd = (VJR_DEPA.includes(vozP) ? [`Depo ${vozP} ${c(t0 - 4)}`, `Vrata ${vozP} ${c(t0 - 1)}`] : [`Vozovna ${vozP} ${c(t0)}`]).join(' - ') + (vjrNorm(P.z) === vjrNorm('Vozovna ' + VJR_VOZOVNY[vozP]) ? '' : ` - ${usek(P.t[0], odj)}`);
       }
     }
     if (!vyjezd) {
+      tVyj = P.odj - 20;
       vyjezd = provKod && VJR_DEPA.includes(provKod)
         ? `Depo ${provKod} ${c(P.odj - 20)} - Vrata ${provKod} ${c(P.odj - 17)} - ${P.z} ${c(P.odj - 10)}`
         : `${misto} ${c(P.odj - 20)} - ${P.z} ${c(P.odj - 10)}`;
@@ -3044,7 +3093,7 @@ if (typeof document !== 'undefined') (function () {
       const bez = vjrBeznaTrasa(K.linka);
       const kt = out.spoje[sp[sp.length - 1]] ? out.spoje[sp[sp.length - 1]].t : K.t;
       let j = -1; for (let i = kt.length - 1; i >= 0; i--) if (bez.has(vjrNorm(kt[i][0]))) { j = i; break; }
-      const tk = prij(kt[kt.length - 1]);
+      const tk = prij(kt[kt.length - 1]); tZat = VJR_DEPA.includes(vozK) ? tk + 10 : tk;
       const konec = VJR_DEPA.includes(vozK) ? [`Vrata ${vozK} ${c(tk)}`, `Depo ${vozK} ${c(tk + 10)}`] : [`Vozovna ${vozK} ${c(tk)}`];
       if (j > 0 && j < kt.length - 1) {
         const tidK = sp[sp.length - 1];
@@ -3067,11 +3116,36 @@ if (typeof document !== 'undefined') (function () {
       } else zatazeni = [`${K.do} ${c(tk)}`, ...konec.slice(VJR_DEPA.includes(vozK) ? 1 : 1)].join(' - ');
     }
     if (!zatazeni) {
+      tZat = provKod && VJR_DEPA.includes(provKod) ? K.prij + 20 : K.prij + 10;
       zatazeni = provKod && VJR_DEPA.includes(provKod)
         ? `${K.do} ${c(K.prij)} - Vrata ${provKod} ${c(K.prij + 10)} - Depo ${provKod} ${c(K.prij + 20)}`
         : `${K.do} ${c(K.prij)} - ${misto} ${c(K.prij + 10)}`;
     }
     out.push({ nadpis: 'Zatažení', tid: sp[sp.length - 1], text: zatazeni });
+    // směny: délka (od přípravy 20 min před výjezdem do 10 min po zatažení, rozdělená střídáním), doba řízení (spoje + manipulace), neřízení (přestávky)
+    const jizdy = [[tVyj, P.odj], [K.prij, tZat]];
+    for (let i = 0; i < sp.length; i++) {
+      const x = R.spoje[sp[i]]; jizdy.push([x.odj, x.prij]);
+      if (i) { const a = R.spoje[sp[i - 1]]; if (!(a.blok && a.blok === x.blok) && vjrNorm(a.do) !== vjrNorm(x.z) && !vjrJsouSousedi(a.do, x.z) && x.odj > a.prij) jizdy.push([a.prij, x.odj]); }
+    }
+    const rizeni = (od, doo) => jizdy.reduce((sum, [a, b]) => sum + Math.max(0, Math.min(b, doo) - Math.max(a, od)), 0);
+    const hm = (m) => `${Math.floor(m / 60)}:${String(m % 60).padStart(2, '0')}`;
+    const smena = (nazev, od, doo, pred, po) => { const r = rizeni(od, doo); return { nazev, delka: hm(doo - od + pred + po), rizeni: hm(r), nerizeni: hm(doo - od - r) }; };
+    let S = null;
+    const sm = String(($('vjrStr') && $('vjrStr').value) || '').match(/^(\d{1,2})[:.](\d{2})$/);
+    if (sm) { S = +sm[1] * 60 + +sm[2]; while (S < tVyj) S += 1440; if (S >= tZat) S = null; }
+    if (S != null) {
+      // místo střídání: zastávka spoje, kterou vůz v ten čas projíždí
+      let misto = '', tidS = sp[0];
+      for (const t of sp) for (const q of R.spoje[t].t) if ((q[2] ?? q[1]) === S || (q[1] ?? q[2]) === S) { misto = q[0]; tidS = t; }
+      out.splice(1, 0, { nadpis: 'Střídání', tid: tidS, text: `${misto ? misto + ' ' : ''}${c(S)}` });
+      const s1 = smena('1. směna', tVyj, S, 20, 0), s2 = smena('2. směna', S, tZat, 0, 10), cel = smena('celkem', tVyj, tZat, 20, 10);
+      cel.nerizeni = hm(tZat - tVyj - rizeni(tVyj, tZat));
+      out.smeny = [s1, s2, cel];
+    } else {
+      const s1 = smena('1. směna', tVyj, tZat, 20, 10);
+      out.smeny = [s1, { ...s1, nazev: 'celkem' }];
+    }
     return out;
   }
   /* kódy hlásiče (tramvaje): 00LL u prvního spoje linky (i po změně linky) a u prvního spoje po plné trase,
@@ -3240,6 +3314,7 @@ if (typeof document !== 'undefined') (function () {
     const prov = vjrProvozovna(o, provVstup);
     opt.provozovna = prov.nazev;
     opt.trasy = vjrTrasy(o, prov);
+    opt.smeny = opt.trasy.smeny;
     if (vjrJeTram(o)) {
       const k = vjrKodyHlasice(o, prov);
       opt.kody = k.kody;
@@ -3301,8 +3376,8 @@ if (typeof document !== 'undefined') (function () {
     for (const kod of Object.keys(vyber).sort()) {
       const out = [];
       for (const tid of vyber[kod].o.s) {
-        const sp = R.spoje[tid];
-        const cis = String(tid).split('_')[1];
+        const sp = R.spoje[String(tid).split('~')[0]];   // přesunutý spoj po půlnoci: číslo a čas původního spoje (00:xx)
+        const cis = String(tid).split('~')[0].split('_')[1];
         if (!sp || String(tid).startsWith('v:') || !cis) { vynechano++; continue; }   // vlastní linky nemají spoj v GTFS
         out.push({ l: String(sp.linka), s: cis, od: cas(sp.odj) });
       }
