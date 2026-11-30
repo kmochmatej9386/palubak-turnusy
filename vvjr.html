@@ -406,7 +406,7 @@ button.primary:disabled { opacity: .4; cursor: default; }
 
 <script>
 /* ====================== nastavení ====================== */
-const APP_VERZE = '2026-11-30.13';
+const APP_VERZE = '2026-11-30.14';
 // Sdílené účty (Firebase). Dokud je tu null, projetí se ukládají jen v telefonu.
 const FIREBASE_CONFIG = {
   apiKey: 'AIzaSyCVpNWZjaWiFGqe9aOJgjjY_9Ri1UOc6FE',
@@ -567,6 +567,11 @@ const prirozene = (a, b) => String(a).localeCompare(String(b), 'cs', { numeric: 
 const turnusyZaklady = new WeakMap();
 const turnusZamitnute = new Set();   // nové verze spojů, které se podle času NESHODUJÍ se starou verzí stejného čísla
 const turnusNahrada = new Map();     // trip_id -> čas odjezdu staré verze (k ověření po načtení stop_times)
+// Ruční zařazení spojů, které Golemio nehlásí a na nic nenavazují (linka_číslo spoje -> [pořadí] nebo [pořadí, kmen]).
+// Platí pro všechny verze spoje; když ho Golemio jednou nahlásí, má přednost.
+const TURNUS_RUCNE = {
+  '809_8014': [7],   // X9 15:46 Vozovna Žižkov → Nákladové nádraží Žižkov, mezi spoji 15:30 a 16:02 oběhu X9/7
+};
 function najdiTurnus(turnusy, tid) {
   if (!turnusy) return null;
   if (turnusZamitnute.has(tid)) return null;
@@ -574,6 +579,7 @@ function najdiTurnus(turnusy, tid) {
   if (v) return v;
   const m = /^(\d+_\d+)_(\d{6})$/.exec(String(tid));
   if (!m) return null;
+  const rucne = () => { const r = TURNUS_RUCNE[m[1]]; if (r) turnusy[tid] = r; return r || null; };
   let z = turnusyZaklady.get(turnusy);
   if (!z) {
     z = new Map();
@@ -586,7 +592,7 @@ function najdiTurnus(turnusy, tid) {
     turnusyZaklady.set(turnusy, z);
   }
   const b = z.get(m[1]);
-  if (!b) return null;
+  if (!b) return rucne();
   turnusy[tid] = b[1];   // dál se spoj hledá rovnou pod novým ID
   if (b[1][2]) turnusNahrada.set(tid, b[1][2]);
   return b[1];
