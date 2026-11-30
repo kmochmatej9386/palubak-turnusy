@@ -406,7 +406,7 @@ button.primary:disabled { opacity: .4; cursor: default; }
 
 <script>
 /* ====================== nastavení ====================== */
-const APP_VERZE = '2026-11-30.8';
+const APP_VERZE = '2026-11-30.9';
 // Sdílené účty (Firebase). Dokud je tu null, projetí se ukládají jen v telefonu.
 const FIREBASE_CONFIG = {
   apiKey: 'AIzaSyCVpNWZjaWiFGqe9aOJgjjY_9Ri1UOc6FE',
@@ -1344,13 +1344,14 @@ function vjrPdf(o, spoje, opt = {}) {
       }
       // tabulka na podpisy (prázdná, jako v originálu)
       if (y < 660) {
-      const tx = [116.95, 231.55, 346.85, 461.45], ty = [699.75, 728.85, 743.35, 757.85];
-      for (const xx of tx) cara(xx, 699.75, xx, VNITR_DOLE, 0.3);
+      const jedna = opt.smeny && opt.smeny.length === 2;   // jedna směna: bez prázdného řádku 2. směny
+      const tx = [116.95, 231.55, 346.85, 461.45], ty = jedna ? [714.25, 743.35, 757.85] : [699.75, 728.85, 743.35, 757.85];
+      for (const xx of tx) cara(xx, ty[0], xx, VNITR_DOLE, 0.3);
       for (const yy of ty) cara(117, yy, XP, yy, 0.3);
       if (opt.smeny) {
         const st = (i) => (tx[i] + (tx[i + 1] || XP)) / 2;
-        f('A', 10); ['Délka směny', 'Doba řízení', 'Doba neřízení'].forEach((h, i) => txt(h, st(i + 1), 717.5, 'center'));
-        const radky = opt.smeny.length === 2 ? [opt.smeny[0], null, opt.smeny[1]] : opt.smeny;
+        f('A', 10); ['Délka směny', 'Doba řízení', 'Doba neřízení'].forEach((h, i) => txt(h, st(i + 1), ty[0] + 17.75, 'center'));
+        const radky = opt.smeny;
         radky.forEach((r, i) => {
           if (!r) return;
           const yb = ty[i + 1] + 10.6;
