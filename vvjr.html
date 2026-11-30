@@ -405,7 +405,7 @@ button.primary:disabled { opacity: .4; cursor: default; }
 
 <script>
 /* ====================== nastavení ====================== */
-const APP_VERZE = '2026-11-29.1';
+const APP_VERZE = '2026-11-30.1';
 // Sdílené účty (Firebase). Dokud je tu null, projetí se ukládají jen v telefonu.
 const FIREBASE_CONFIG = {
   apiKey: 'AIzaSyCVpNWZjaWiFGqe9aOJgjjY_9Ri1UOc6FE',
@@ -1103,10 +1103,10 @@ function vjrPdf(o, spoje, opt = {}) {
   // šipka směru – tvar podle písma Timetable (CHAPS), které originál používá (znaky ":" = ↑, ";" = ↓); souřadnice v jednotkách em/2048
   const SIP_NAHORU = [[909, 999], [909, 739], [600, 999], [600, -121], [399, -121], [399, 999], [90, 739], [90, 999], [500, 1350]];
   const SIP_DOLU = [[500, -121], [90, 219], [90, 489], [399, 219], [399, 1350], [600, 1350], [600, 219], [909, 489], [909, 219]];
-  function sipka(x, yb, dolu, pt) {
+  function sipka(x, yb, dolu, pt, barva = 0) {
     const k = pt / 2048, b = (dolu ? SIP_DOLU : SIP_NAHORU).map(([ux, uy]) => [x + ux * k, yb - uy * k]);
     const d = b.slice(1).map((q, i) => [q[0] - b[i][0], q[1] - b[i][1]]);
-    doc.setFillColor(0);
+    doc.setFillColor(barva);
     doc.lines(d, b[0][0], b[0][1], [1, 1], 'F', true);
   }
 
@@ -1251,7 +1251,7 @@ function vjrPdf(o, spoje, opt = {}) {
           if (m[r] == null) return;
           const yb = rTop(prvniZast + m[r]) + S.base;
           if (cas == null) {
-            if (r > s.min && r < s.max) { f(S.cas[0], S.cas[1]); txt('--', x + S.cas[2], yb, 'right'); }
+            if (r > s.min && r < s.max) { f(S.cas[0], S.cas[1]); txt('--', x + S.cas[2] - sirka('00:00') / 2, yb, 'center'); }   // vycentrované pod časy
             return;
           }
           const tucne = r === s.prvniRadek;
@@ -1259,8 +1259,24 @@ function vjrPdf(o, spoje, opt = {}) {
           sipka(x + S.sip[0], yb, s.smer === 1, S.sip[1]);
           f(rod, pt, tucne ? 'bold' : 'normal'); txt(vjrCas(cas), x + xr, yb, 'right');
         });
-        if (R.stitky[t] && s.prvniRadek >= 0) {
+        const kod = opt.kody && opt.kody[t];
+        if (kod && s.prvniRadek >= 0) {
+          // kód hlásiče: černý štítek bílým písmem v řádku hned u výchozí zastávky (↓ nad ní, ↑ pod ní)
           const g = prvniZast + m[s.prvniRadek] + (s.smer === 1 ? -1 : 1);
+          doc.setFillColor(0); doc.rect(x + 0.6, rTop(g) + 1.3, S.sw - 1.2, S.rv - 3, 'F');
+          const pt = tram ? 12 : 10;
+          f('A', pt, 'bolditalic');
+          const w = sirka(kod), x0 = x + S.sw / 2 - (w + pt * 0.75) / 2;
+          doc.setTextColor(255); doc.setFillColor(255);
+          sipka(x0, rTop(g) + (tram ? 11.6 : 10.4), s.smer === 1, pt, 255);
+          txt(kod, x0 + pt * 0.75, rTop(g) + (tram ? 11.6 : 10.4));
+          doc.setTextColor(0); doc.setFillColor(0);
+          if (g < prvniZast || g >= prvniZast + b.radky.length) {   // popisek jen v prázdném řádku (ne přes název zastávky)
+            f('A', S.zast); txt('kód hlásiče', S.x0 - 6, rTop(g) + S.base, 'right');
+          }
+        }
+        if (R.stitky[t] && s.prvniRadek >= 0) {
+          const g = prvniZast + m[s.prvniRadek] + (s.smer === 1 ? -1 : 1) * (kod ? 2 : 1);
           doc.setFillColor(192, 192, 192); doc.rect(x + 0.6, rTop(g) + 1.3, S.sw - 1.2, S.rv - 3, 'F');
           f(S.stitek[0], S.stitek[1], 'bold'); txt(R.stitky[t], x + S.sw / 2, rTop(g) + (tram ? 11.6 : 10.4), 'center');
         }
@@ -2931,6 +2947,56 @@ if (typeof document !== 'undefined') (function () {
     out.push({ nadpis: 'Zatažení', tid: sp[sp.length - 1], text: `${K.do} ${c(K.prij)} - ${misto} ${c(K.prij + 10)}` });
     return out;
   }
+  /* kódy hlásiče (tramvaje): 00LL u prvního spoje linky (i po změně linky) a u prvního spoje po plné trase,
+     u zátahového spoje do vozovny kód zatahovací podle seznamu DPP (vozovna + konečná), jinak 0000 */
+  const VJR_VOZ_CISLO = { HL: 1, KO: 2, MO: 3, PA: 4, SA: 5, SE: 6, VO: 7, 'ŽI': 8 };
+  const VJR_ZATAH = {
+    1: { 1021: 'Kotlářka', 1025: 'Lehovec', 1027: 'Nádraží Braník', 1032: 'Sídliště Petřiny', 1033: 'Nádraží Podbaba', 1037: 'Sídliště Modřany',
+      1038: 'Sídliště Řepy', 1040: 'Spojovací', 1041: 'Spořilov', 1045: 'Ústřední dílny DP', 1053: 'Pankrác', 1059: 'Libuš' },
+    4: { 4023: 'Kubánské náměstí', 4027: 'Nádraží Braník', 4028: 'Nádraží Hostivař', 4033: 'Nádraží Podbaba', 4035: 'Radošovická', 4037: 'Levského',
+      4038: 'Sídliště Řepy', 4040: 'Spojovací', 4041: 'Spořilov', 4045: 'Ústřední dílny DP', 4047: 'Vozovna Kobylisy' },
+    5: { 5025: 'Lehovec', 5027: 'Nádraží Braník', 5028: 'Nádraží Hostivař', 5032: 'Sídliště Petřiny', 5037: 'Levského', 5040: 'Spojovací',
+      5047: 'Vozovna Kobylisy', 5049: 'Vypich', 5050: 'Vysočanská', 5053: 'Pankrác', 5055: 'Zahradní Město', 5057: 'Slivenec', 5058: 'Depo Hostivař', 5060: 'Dědina' },
+    6: { 6054: 'Královka', 6052: 'Zvonařka' },
+    8: { 8021: 'Kotlářka', 8025: 'Lehovec', 8028: 'Nádraží Hostivař', 8035: 'Radošovická', 8038: 'Sídliště Řepy', 8041: 'Spořilov', 8042: 'Starý Hloubětín',
+      8043: 'Březiněveská', 8045: 'Ústřední dílny DP', 8047: 'Vozovna Kobylisy', 8050: 'Vysočanská', 8054: 'Královka', 8055: 'Zahradní Město', 8057: 'Slivenec', 8127: 'Nádraží Braník' },
+  };
+  const vjrNorm = (x) => String(x || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\/?\s*smc\b/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
+  const vjrPlnaDelka = {};
+  function vjrKodyHlasice(o, prov) {
+    const sp = o.s.filter((t) => R.spoje[t]).slice().sort((a, b) => R.spoje[a].odj - R.spoje[b].odj);
+    const kody = {}, poradi = {};
+    const plna = (t) => {
+      const l = R.spoje[t].linka;
+      const par = (x) => [vjrNorm(x.z), vjrNorm(x.do)].sort().join('|');
+      if (vjrPlnaDelka[l] == null) {   // plná trasa = nejčastější dvojice konečných linky (oběma směry)
+        const c = {}; for (const x of Object.values(R.spoje)) if (x.linka === l && x.z) { const k = par(x); c[k] = (c[k] || 0) + 1; }
+        vjrPlnaDelka[l] = Object.keys(c).sort((p, q) => c[q] - c[p])[0] || '';
+      }
+      return par(R.spoje[t]) === vjrPlnaDelka[l];
+    };
+    const vozovnaZ = (jm) => { const m = String(jm || '').match(/^vozovna\s+(.+)$/i); if (!m) return null; return Object.keys(VJR_VOZOVNY).find((k) => vjrNorm(VJR_VOZOVNY[k]) === vjrNorm(m[1])) || null; };
+    let pred = null, cekaPlna = false;
+    sp.forEach((t, i) => {
+      const x = R.spoje[t], l = String(x.linka);
+      const kodLinky = '00' + l.replace(/\D/g, '').padStart(2, '0').slice(-2);
+      if (l !== pred) {   // změna linky (u prvního spoje oběhu jen při plné trase)
+        if (pred !== null || plna(t)) { kody[t] = kodLinky; cekaPlna = !plna(t); } else cekaPlna = true;
+        pred = l;
+      } else if (cekaPlna && plna(t)) { kody[t] = kodLinky; cekaPlna = false; }
+      // zátahový spoj: končí ve vozovně a pak už nejede (poslední spoj nebo dlouhá pauza)
+      const voz = vozovnaZ(x.do), dalsi = sp[i + 1] && R.spoje[sp[i + 1]];
+      if (voz && (!dalsi || dalsi.odj - x.prij > 60)) {
+        const tab = VJR_ZATAH[VJR_VOZ_CISLO[voz]] || {};
+        const z = vjrNorm(x.z);
+        const k = Object.keys(tab).find((c) => { const n = vjrNorm(tab[c]); return n === z || z.startsWith(n + ' ') || n.startsWith(z + ' '); });
+        kody[t] = k ? String(k) : '0000';
+      }
+      if (kody[t] && kody[t].startsWith('00') && kody[t] !== '0000') { const lp = l + '/' + o.poradi; (poradi[lp] = poradi[lp] || []); if (!poradi[lp].includes(kody[t])) poradi[lp].push(kody[t]); }
+    });
+    const orientace = Object.entries(poradi).map(([lp, k]) => lp + '  ' + k.join(' ')).join('\n');
+    return { kody, orientace };
+  }
   function vjrUkazTrasy() {
     if (!obeh || !R) return;
     const t = vjrTrasy(obeh, vjrProvozovna(obeh, $('vjrProv').value));
@@ -3037,6 +3103,11 @@ if (typeof document !== 'undefined') (function () {
     const prov = vjrProvozovna(o, provVstup);
     opt.provozovna = prov.nazev;
     opt.trasy = vjrTrasy(o, prov);
+    if (vjrJeTram(o)) {
+      const k = vjrKodyHlasice(o, prov);
+      opt.kody = k.kody;
+      if (k.orientace) opt.poznamky = (opt.poznamky ? opt.poznamky + '\n' : '') + 'Kódy orientace\n' + k.orientace;
+    }
     $('vjrBtn').disabled = true; $('vjrStav').textContent = 'Připravuji PDF…';
     try {
       if (!o.vjrFirma) o.vjrFirma = vjrRozlozDopravce(await vjrDopravce(o)).firma;
