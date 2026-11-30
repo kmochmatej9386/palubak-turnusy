@@ -406,7 +406,7 @@ button.primary:disabled { opacity: .4; cursor: default; }
 
 <script>
 /* ====================== nastavení ====================== */
-const APP_VERZE = '2026-11-30.11';
+const APP_VERZE = '2026-11-30.12';
 // Sdílené účty (Firebase). Dokud je tu null, projetí se ukládají jen v telefonu.
 const FIREBASE_CONFIG = {
   apiKey: 'AIzaSyCVpNWZjaWiFGqe9aOJgjjY_9Ri1UOc6FE',
@@ -1411,12 +1411,33 @@ if (typeof document !== 'undefined') (function () {
   // vlastní token má přednost, jinak sdílený token správce (z Firebase, jen pro přihlášené)
   const tokenGolemio = () => ls.get('golemioToken') || ls.get('golemioSdileny') || '';
 
-  async function nactiTurnusy() {
-    stav('Stahuji turnusy z GitHubu…');
+  let turnusyText = '', turnusyCas = 0;
+  async function nactiTurnusy(tise) {
+    if (!tise) stav('Stahuji turnusy z GitHubu…');
     const r = await fetch(TURNUSY_URL, { cache: 'no-cache' });
     if (!r.ok) throw new Error(`turnusy.json: HTTP ${r.status}`);
-    turnusy = await r.json();
+    const text = await r.text();
+    turnusyCas = Date.now();
+    if (tise && text === turnusyText) return false;   // beze změny
+    turnusyText = text; turnusy = JSON.parse(text);
+    return true;
   }
+  // sběr z Golemia ukládá nová pořadí každých 10 minut -> otevřená stránka si je dotáhne sama (bez ručního znovunačtení)
+  let obnovaBezi = false;
+  async function obnovTurnusy(po = 30) {   // při otevřené stránce nejvýš 1× za 30 min (přepočet trvá), po návratu do aplikace po 10 min
+    if (obnovaBezi || !gtfsBlob || document.hidden || Date.now() - turnusyCas < po * 60000) return;
+    obnovaBezi = true;
+    try {
+      if (await nactiTurnusy(true)) {
+        turnusZamitnute.clear(); turnusNahrada.clear();
+        vjrSousedi = null; for (const o of [vjrPlnaDelka, vjrBezne, vjrCestaC]) for (const k of Object.keys(o)) delete o[k];
+        await spust(gtfsBlob);
+        stav($('stav').textContent + ` · turnusy obnoveny ${new Date().toLocaleTimeString('cs-CZ', { hour: '2-digit', minute: '2-digit' })}`);
+      }
+    } catch (e) { console.warn('obnova turnusů', e); } finally { obnovaBezi = false; }
+  }
+  setInterval(() => obnovTurnusy(30), 60000);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) obnovTurnusy(10); });
 
   function turnusSpoje(tid) { return najdiTurnus(turnusy, tid); }
 
