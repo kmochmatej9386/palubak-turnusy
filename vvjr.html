@@ -406,7 +406,7 @@ button.primary:disabled { opacity: .4; cursor: default; }
 
 <script>
 /* ====================== nastavení ====================== */
-const APP_VERZE = '2026-11-30.4';
+const APP_VERZE = '2026-11-30.5';
 // Sdílené účty (Firebase). Dokud je tu null, projetí se ukládají jen v telefonu.
 const FIREBASE_CONFIG = {
   apiKey: 'AIzaSyCVpNWZjaWiFGqe9aOJgjjY_9Ri1UOc6FE',
@@ -1141,7 +1141,7 @@ function vjrPdf(o, spoje, opt = {}) {
   const SIP_NAHORU = [[909, 999], [909, 739], [600, 999], [600, -121], [399, -121], [399, 999], [90, 739], [90, 999], [500, 1350]];
   const SIP_DOLU = [[500, -121], [90, 219], [90, 489], [399, 219], [399, 1350], [600, 1350], [600, 219], [909, 489], [909, 219]];
   // tučná šipka v kurzívě (kód hlásiče)
-  const SIPK_NAHORU = [[1000, 900], [1000, 640], [680, 900], [680, -100], [320, -100], [320, 900], [0, 640], [0, 900], [500, 1400]];
+  const SIPK_NAHORU = [[1060, 820], [1060, 520], [730, 800], [730, -100], [270, -100], [270, 800], [-60, 520], [-60, 820], [500, 1400]];
   function sipkaKurziva(x, yb, dolu, pt, barva = 255) {
     const k = pt / 2048, sk = 0.21;
     const b = SIPK_NAHORU.map(([ux, uy]) => { const yy = dolu ? 1300 - uy : uy; return [x + ux * k + yy * k * sk, yb - yy * k]; });
@@ -1309,14 +1309,14 @@ function vjrPdf(o, spoje, opt = {}) {
         if (kod && s.prvniRadek >= 0) {
           // kód hlásiče: černý štítek, bílé tučné písmo v kurzívě i se šipkou, v řádku hned u výchozí zastávky (↓ nad ní, ↑ pod ní)
           const g = prvniZast + m[s.prvniRadek] + (s.smer === 1 ? -1 : 1);
-          // jako v originálu: štítek začíná u šipek časů, šipka na místě šipky času, číslice od začátku času (písmo jako tučný čas)
-          const bx = x + S.sip[0] - 2.2;
-          doc.setFillColor(0); doc.rect(bx, rTop(g) + 0.9, x + S.sw - 0.6 - bx, S.rv - 1.8, 'F');
-          const [, pt, xr] = S.tucne, yb = rTop(g) + S.base;
-          const x1 = x + S.sip[0] + 0.6 + S.sip[1] * 1.15;   // mezera za šipkou jako v originálu
+          // rozměry změřené z originálu (tramvaj, Arial 12): štítek přes celý sloupec, výška 13,8 b; šipka 6,5 b vysoká
+          // na místě šipky času; číslice tučná kurzíva 12 b, začínají 15 b od šipky; autobus zmenšeně v poměru písma
+          const k = S.cas[1] / 12;
+          doc.setFillColor(0); doc.rect(x + 0.3, rTop(g) + 0.75 * k, S.sw - 1.4, 13.8 * k, 'F');
+          const yb = rTop(g) + 11.9 * k;
           doc.setTextColor(255);
-          sipkaKurziva(x + S.sip[0] + 0.2, yb, s.smer === 1, S.sip[1] * 1.15);
-          f('A', pt, 'bolditalic'); txt(kod, x1, yb);
+          sipkaKurziva(x + S.sip[0] - 0.3 * k, yb - 0.2 * k, s.smer === 1, 11 * k);
+          f('A', S.cas[1], 'bolditalic'); txt(kod, x + S.sip[0] + 15 * k, yb);
           doc.setTextColor(0); doc.setFillColor(0);
           if (g < prvniZast || g >= prvniZast + b.radky.length) {   // popisek jen v prázdném řádku (ne přes název zastávky)
             f('A', S.zast); txt('kód hlásiče', S.x0 - 6, rTop(g) + S.base, 'right');
