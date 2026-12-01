@@ -406,7 +406,7 @@ button.primary:disabled { opacity: .4; cursor: default; }
 
 <script>
 /* ====================== nastavení ====================== */
-const APP_VERZE = '2026-12-01.1';
+const APP_VERZE = '2026-12-01.2';
 // Sdílené účty (Firebase). Dokud je tu null, projetí se ukládají jen v telefonu.
 const FIREBASE_CONFIG = {
   apiKey: 'AIzaSyCVpNWZjaWiFGqe9aOJgjjY_9Ri1UOc6FE',
@@ -628,6 +628,10 @@ async function zpracuj(blob, turnusy, odData, progress = () => {}) {
   await tabulka(zip, 'routes.txt', (r) => {
     linky[r.route_id] = [r.route_short_name || r.route_id, agentury[r.agency_id] || ''];
   });
+  // Golemio u některých linek hlásí kmen číslem z ID linky (AE = „290“: spoje 100 jeté vozem AE/52) -> převést na název linky
+  for (const v of Object.values(turnusy || {})) {
+    if (v && v.length > 1 && v[1] && /^\d+$/.test(v[1])) { const l = linky['L' + v[1]]; if (l && String(l[0]) !== String(v[1])) v[1] = String(l[0]); }
+  }
 
   progress('Čtu spoje…', 0);
   const spoje = {};
@@ -700,12 +704,14 @@ async function zpracuj(blob, turnusy, odData, progress = () => {}) {
       || ((JSON.parse(y[0])[1] || prvni) === prvni) - ((JSON.parse(x[0])[1] || prvni) === prvni))[0][0];
     const v = JSON.parse(nej);
     const zdroj = tids.find((x) => JSON.stringify(najdiTurnus(turnusy, x)) === nej);
-    const kmen = v.length > 1 && v[1] ? String(v[1]) : String(zdroj).split('_')[0];
+    // název linky spoje (ne číslo z ID: AE má ID 290 -> jinak vznikaly oběhy „290/52“)
+    const nazev = (tid) => { const p = String(tid).split('_')[0]; return String((linky['L' + p] || [p])[0]); };
+    const kmen = v.length > 1 && v[1] ? String(v[1]) : nazev(zdroj);
     for (const t of tids) {
       blokSpoje[t] = b;
       // Golemio je zdroj pravdy: spoj, u kterého pořadí známe, se NIKDY nepřepisuje (jinak se 352/301 slily do oběhů 174).
       // Doplní se jen spoje bloku, které Golemio ještě nezachytil.
-      if (!najdiTurnus(turnusy, t)) turnusy[t] = String(t).split('_')[0] === kmen ? [v[0]] : [v[0], kmen];
+      if (!najdiTurnus(turnusy, t)) turnusy[t] = nazev(t) === kmen ? [v[0]] : [v[0], kmen];
     }
   }
   for (const [tid, route, sid, aktivni] of kandidati) {
