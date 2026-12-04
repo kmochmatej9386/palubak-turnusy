@@ -406,7 +406,7 @@ button.primary:disabled { opacity: .4; cursor: default; }
 
 <script>
 /* ====================== nastavení ====================== */
-const APP_VERZE = '2026-12-04.2';
+const APP_VERZE = '2026-12-04.3';
 // Sdílené účty (Firebase). Dokud je tu null, projetí se ukládají jen v telefonu.
 const FIREBASE_CONFIG = {
   apiKey: 'AIzaSyCVpNWZjaWiFGqe9aOJgjjY_9Ri1UOc6FE',
@@ -3575,7 +3575,7 @@ if (typeof document !== 'undefined') (function () {
       const buf = f.buf;
       let id = null;
       try { id = vjrRozpoznejPismo(buf); } catch {}
-      const k = id && { 'A|normal': 1, 'A|bold': 1, 'A|bolditalic': 1, 'N|normal': 1, 'N|bold': 1, 'T|normal': 1 }[id.klic] ? id.klic : null;
+      const k = id && { 'A|normal': 1, 'A|bold': 1, 'A|bolditalic': 1, 'A|italic': 1, 'N|normal': 1, 'N|bold': 1, 'T|normal': 1 }[id.klic] ? id.klic : null;
       if (!k) { nepouzite.push(f.name); continue; }
       const u = new Uint8Array(buf);
       let t = ''; for (let i = 0; i < u.length; i += 0x8000) t += String.fromCharCode.apply(null, u.subarray(i, i + 0x8000));
