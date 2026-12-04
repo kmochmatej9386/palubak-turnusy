@@ -1188,21 +1188,75 @@ function vjrPdf(o, spoje, opt = {}) {
   const bloky = [];
   // tramvaje: nový blok při změně linky (jako v originálu), autobusy: linky v bloku pod sebou
   const skupiny = [];
+  const sloupecSpoje = [];   // DPP autobusy: sloupec spoje v bloku (úseky dalších linek pod sebou mohou znovu začít vlevo)
+  if (dppBus) {
+    // jako v originálu DPP: sloupce zleva doprava podle času; když dojdou, spoj linky, jejíž úsek je v bloku níž,
+    // pokračuje znovu od prvního sloupce, ve kterém jsou jen spoje linek z úseků nad ní
+    // (zalomení pod jiný úsek jen pro zbytek oběhu, který se tak celý vejde – jinak nový blok, jako v originálu)
+    let cur = null;
+    const novy = () => ({ sl: [], col: {}, lines: [], cols: [], zalom: new Set() });
+    const kopie = (b) => ({ sl: b.sl.slice(), col: { ...b.col }, lines: b.lines.slice(), cols: b.cols.map((x) => x.slice()), zalom: new Set(b.zalom) });
+    const misto = (b, t, zalom, jenZalom) => {
+      const l = spoje[t].linka;
+      if (!jenZalom && b.cols.length < S.sl) return b.cols.length;
+      if (!zalom) return -1;
+      const last = Math.max(-1, ...b.sl.filter((x) => spoje[x].linka === l).map((x) => b.col[x]));
+      const li = b.lines.indexOf(l), moje = li >= 0 ? li : b.lines.length;
+      for (let c = last + 1; c < S.sl; c++) if ((b.cols[c] || []).every((x) => { const i = b.lines.indexOf(spoje[x].linka); return i >= 0 && i < moje; })) return c;
+      return -1;
+    };
+    const vloz = (b, t, c) => { const l = spoje[t].linka; if (!b.lines.includes(l)) b.lines.push(l); (b.cols[c] = b.cols[c] || []).push(t); b.col[t] = c; b.sl.push(t); };
+    // možnosti umístění spoje: vedle (další volný sloupec) nebo zalomit pod úseky nad ním
+    const moznosti = (b, t) => {
+      const l = spoje[t].linka, out = [];
+      if (!b.zalom.has(l) && b.cols.length < S.sl) out.push([b.cols.length, false]);
+      if (b.sl.length) { const c = misto(b, t, true, true); if (c >= 0 && !(out.length && out[0][0] === c)) out.push([c, true]); }
+      return out;
+    };
+    // vejde se celý zbytek oběhu od spoje i do bloku b? (přednost má umístění vedle, jako v originálu)
+    const vejde = (b, i) => {
+      if (i >= R.tids.length) return true;
+      if (R.tids.length - i > 2 * S.sl) return false;
+      for (const [c, z] of moznosti(b, R.tids[i])) {
+        const b2 = kopie(b); vloz(b2, R.tids[i], c); if (z) b2.zalom.add(spoje[R.tids[i]].linka);
+        if (vejde(b2, i + 1)) return true;
+      }
+      return false;
+    };
+    R.tids.forEach((t, i) => {
+      if (!cur) cur = novy();
+      const l = spoje[t].linka;
+      let volba = null;
+      if (vejde(cur, i)) {
+        for (const [c, z] of moznosti(cur, t)) {
+          const b2 = kopie(cur); vloz(b2, t, c); if (z) b2.zalom.add(l);
+          if (vejde(b2, i + 1)) { volba = [c, z]; break; }
+        }
+      } else if (!cur.zalom.has(l) && cur.cols.length < S.sl) volba = [cur.cols.length, false];
+      if (!volba) { skupiny.push(cur); sloupecSpoje.push(cur.col); cur = novy(); volba = [0, false]; }
+      vloz(cur, t, volba[0]); if (volba[1]) cur.zalom.add(l);
+    });
+    if (cur) { skupiny.push(cur); sloupecSpoje.push(cur.col); }
+    for (let i = 0; i < skupiny.length; i++) skupiny[i] = Object.assign(skupiny[i].sl, { _b: skupiny[i] });
+  } else
   for (const t of R.tids) {
     const g = skupiny[skupiny.length - 1];
     if (g && g.length < S.sl && !(tram && spoje[g[0]].linka !== spoje[t].linka)) g.push(t); else skupiny.push([t]);
   }
   for (const sl of skupiny) {
-    const linky = R.linky.filter((l) => sl.some((t) => spoje[t].linka === l));
+    const bb = sl._b;
+    const linky = bb ? bb.lines.slice() : R.linky.filter((l) => sl.some((t) => spoje[t].linka === l));
     const radky = [], mapa = {};          // radky: { l, r, zast }; mapa[l][r] = index v bloku
     for (const l of linky) {
+      // úsek linky pod jinou linkou ve stejných sloupcích: prázdný řádek mezi úseky (pro příjezd v závorce a štítek)
+      if (bb && radky.length && bb.cols.some((col) => col.some((x) => spoje[x].linka === l) && col.some((x) => spoje[x].linka !== l))) radky.push({ gap: true, zast: '' });
       const sada = R.sady[l], pouzite = new Set();
       for (const t of sl) { const s = sada.sloupce[t]; if (s) for (let r = s.min; r <= s.max; r++) pouzite.add(r); }
       mapa[l] = {};
       sada.zastavky.forEach((z, r) => { if (pouzite.has(r)) { mapa[l][r] = radky.length; radky.push({ l, r, zast: z }); } });
     }
     const n = radky.length + 2 * S.pad;
-    bloky.push({ sl, linky, radky, mapa, n, v: n * S.rv });
+    bloky.push({ sl, linky, radky, mapa, n, v: n * S.rv, col: bb ? bb.col : null });
   }
 
   // ---- text Výjezd / Zatažení: úseky oddělené " - ", časy tučně, zalomení s odsazením ----
@@ -1311,6 +1365,7 @@ function vjrPdf(o, spoje, opt = {}) {
       // jména zastávek + tečkované oddělovače po dvou řádcích
       b.radky.forEach((rd, i) => {
         const g = prvniZast + i;
+        if (rd.gap) return;
         let fs = S.zast; f('A', fs);
         while (sirka(rd.zast) > S.x0 - S.zastX - 2 && fs > 6.5) { fs -= 0.2; f('A', fs); }
         txt(rd.zast, S.zastX - (fs < S.zast ? 0.2 : 0), rTop(g) + S.base);
@@ -1320,7 +1375,7 @@ function vjrPdf(o, spoje, opt = {}) {
       });
       // sloupce
       b.sl.forEach((t, c) => {
-        const x = S.x0 + c * S.sw;
+        const x = S.x0 + (b.col ? b.col[t] : c) * S.sw;
         const l = spoje[t].linka, sada = R.sady[l], s = sada.sloupce[t];
         const m = b.mapa[l];
         s.casy.forEach((cas, r) => {
