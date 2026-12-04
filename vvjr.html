@@ -406,7 +406,7 @@ button.primary:disabled { opacity: .4; cursor: default; }
 
 <script>
 /* ====================== nastavení ====================== */
-const APP_VERZE = '2026-12-04.3';
+const APP_VERZE = '2026-12-04.4';
 // Sdílené účty (Firebase). Dokud je tu null, projetí se ukládají jen v telefonu.
 const FIREBASE_CONFIG = {
   apiKey: 'AIzaSyCVpNWZjaWiFGqe9aOJgjjY_9Ri1UOc6FE',
@@ -1003,6 +1003,11 @@ async function vjrNactiKnihovny() {
   // chybí-li vlastní tučný řez k vlastnímu obyčejnému, ztuční se obyčejný (obrys), ať se nemíchají dvě různá písma
   vjrFonty._umelyTucny = {};
   for (const rod of ['N']) vjrFonty._umelyTucny[rod] = !!(vlastni && vlastni[rod + '|normal'] && !vlastni[rod + '|bold']);
+  // chybí-li vlastní kurzíva k vlastnímu Arialu, nakloní se vlastní obyčejný / tučný řez (stejné písmo jako časy)
+  vjrFonty._umelaKurziva = {
+    italic: !!(vlastni && vlastni['A|normal'] && !vlastni['A|italic']),
+    bolditalic: !!(vlastni && vlastni['A|bold'] && !vlastni['A|bolditalic']),
+  };
 }
 
 // pořadí zastávek jedné linky: nejdelší spoj je kostra, ostatní (otočené do stejného směru) se do ní vplétají
@@ -1148,16 +1153,24 @@ function vjrPdf(o, spoje, opt = {}) {
   const S = dppBus ? { ...VJR_STYL.tram, pad: 1 } : VJR_STYL[vel ? 'tram' : 'bus'];
   const XL = 20.05, XP = 575.05, VNITR_DOLE = 770.9;
   const ted = new Date();
-  let obrys = 0;
+  let obrys = 0, sklon = 0;
   const f = (rod, size, styl = 'normal') => {
-    obrys = 0;
+    obrys = 0; sklon = 0;
     if (styl === 'bold' && vjrFonty._umelyTucny && vjrFonty._umelyTucny[rod]) { styl = 'normal'; obrys = size * 0.05; }
+    if (rod === 'A' && vjrFonty._umelaKurziva && vjrFonty._umelaKurziva[styl]) { styl = styl === 'italic' ? 'normal' : 'bold'; sklon = 0.21; }   // ~12° jako Arial Italic
     doc.setFont(rod, styl); doc.setFontSize(size);
   };
   const txt = (s, x, y, al) => {
     const o = al ? { align: al } : {};
     if (obrys) { o.renderingMode = 'fillThenStroke'; doc.setLineWidth(obrys); doc.setDrawColor(0); }
-    doc.text(String(s), x, y, o);
+    if (sklon) {
+      // zkosení kolem účaří (PDF souřadnice mají y nahoru)
+      const yp = doc.internal.pageSize.getHeight() - y;
+      doc.saveGraphicsState();
+      doc.setCurrentTransformationMatrix(new doc.Matrix(1, 0, sklon, 1, -sklon * yp, 0));
+      doc.text(String(s), x, y, o);
+      doc.restoreGraphicsState();
+    } else doc.text(String(s), x, y, o);
     if (obrys) doc.setTextRenderingMode ? doc.setTextRenderingMode('fill') : 0;
   };
   const sirka = (s) => doc.getTextWidth(String(s));
