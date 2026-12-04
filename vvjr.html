@@ -406,7 +406,7 @@ button.primary:disabled { opacity: .4; cursor: default; }
 
 <script>
 /* ====================== nastavení ====================== */
-const APP_VERZE = '2026-12-04.1';
+const APP_VERZE = '2026-12-04.2';
 // Sdílené účty (Firebase). Dokud je tu null, projetí se ukládají jen v telefonu.
 const FIREBASE_CONFIG = {
   apiKey: 'AIzaSyCVpNWZjaWiFGqe9aOJgjjY_9Ri1UOc6FE',
@@ -1419,8 +1419,9 @@ function vjrPdf(o, spoje, opt = {}) {
             if (opt.stridaniMin != null && dalsi && opt.stridaniMin >= pr && opt.stridaniMin <= dalsi.odj) zn = 'S';
             else if (mez != null && mez >= 30) zn = 'P';
             if (zn) pouziteZn.add(zn);
-            f('A', S.cas[1], 'italic'); txt(`(${vjrCas(pr)})`, x + S.cas[2] + 2, rTop(g) + S.base, 'right');
-            if (zn) { f('A', S.cas[1] - 1, 'italic'); txt(zn, x + S.cas[2] + 5, rTop(g) + S.base); }
+            // podle originálu: příjezd Arial 11 kurzíva, značka P/S tučná kurzíva
+            f('A', 11, 'italic'); txt(`(${vjrCas(pr)})`, x + S.cas[2] + 2, rTop(g) + S.base, 'right');
+            if (zn) { f('A', 11, 'bolditalic'); txt(zn, x + S.cas[2] + 5.5, rTop(g) + S.base); }
           }
         }
         if (R.stitky[t] && s.prvniRadek >= 0) {
@@ -1435,8 +1436,14 @@ function vjrPdf(o, spoje, opt = {}) {
     if (list === posl) {
       y += 1.4;
       f('A', 11, 'bolditalic'); txt('Poznámky:', 21.1, y + 11.1);
-      const legenda = [pouziteZn.has('P') ? 'P = přestávka' : '', pouziteZn.has('S') ? 'S = střídání' : ''].filter(Boolean).join('   ');
-      const pozn = [legenda, opt.poznamky || ''].filter(Boolean).join('\n');
+      // vysvětlivky jako v originálu: písmeno tučně, text obyčejně
+      const legenda = [['P', 'přestávka'], ['S', 'střídání']].filter(([z]) => pouziteZn.has(z));
+      if (legenda.length) {
+        let xx = 31; const yb = y + 25;
+        for (const [z, t] of legenda) { f('A', 10, 'bold'); txt(z, xx, yb); xx += sirka(z); f('A', 10); txt(` = ${t}`, xx, yb); xx += sirka(` = ${t}`) + 10; }
+        y += 13;
+      }
+      const pozn = opt.poznamky || '';
       if (pozn) {
         f('A', 10);
         const r = []; for (const odst of String(pozn).split('\n')) r.push(...doc.splitTextToSize(odst, XP - XL - 8));
@@ -1510,7 +1517,7 @@ function vjrPdf(o, spoje, opt = {}) {
     const ent = Object.entries(ob);
     ent.forEach(([z, d], i) => {
       const sl = i % 2, yy = y + Math.floor(i / 2) * 13;
-      f('A', 11); txt(z, 40 + sl * 270, yy); txt(`${d} min`, 230 + sl * 270, yy, 'right');
+      f('A', 10); txt(z, 40 + sl * 270, yy); txt(`${d} min`, 230 + sl * 270, yy, 'right');
     });
     y += Math.ceil(ent.length / 2) * 13 + 6;
     // tísňová čísla + dispečink
