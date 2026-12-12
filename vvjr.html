@@ -231,6 +231,47 @@ button.primary:disabled { opacity: .4; cursor: default; }
     <input type="file" id="vjrPismaSoubor" accept=".ttf,.TTF,.otf,.zip,.ZIP" multiple hidden>
   </div>
 
+
+  <div class="card" id="vlCard" hidden>
+    <details id="vlDet">
+      <summary><h2 style="display:inline">Vytvořit CUSTOM VJŘ</h2></summary>
+      <p class="tsub" style="margin:6px 0 8px">Vlastní vozový jízdní řád – linku, zastávky, časy i poznámky zadáš sám. Vše se pamatuje v tomto zařízení.</p>
+      <div class="vjrf">
+        <div style="display:flex;gap:6px"><input class="pole" id="vlLinka" placeholder="Linka (např. 177)" style="flex:1"><input class="pole" id="vlPoradi" placeholder="Pořadí" style="flex:1" inputmode="numeric"></div>
+        <select class="pole" id="vlStyl">
+          <option value="dppbus">Autobus / trolejbus – formát DPP</option>
+          <option value="tram">Tramvaj – formát DPP</option>
+          <option value="bus">Autobus – jiný dopravce (8 sloupců)</option>
+        </select>
+        <select class="pole" id="vlDen">
+          <option value="Pracovní den">Pracovní den</option><option value="Sobota">Sobota</option><option value="Neděle">Neděle</option><option value="Sobota+Neděle">Sobota+Neděle</option>
+        </select>
+        <input class="pole" id="vlFirma" placeholder="Dopravce (prázdné = Dopravní podnik hlavního města Prahy a.s.)">
+        <input class="pole" id="vlProv" placeholder="Provozovna / vozovna">
+        <input class="pole" id="vlTyp" placeholder="Typ vozu (např. SdN /G/)">
+        <div style="display:flex;gap:6px"><input class="pole" id="vlOd" placeholder="Platí od" style="flex:1"><input class="pole" id="vlGraf" placeholder="Čís. grafikonu" style="flex:1"></div>
+        <input class="pole" id="vlVyj" placeholder="Výjezd (nepovinné), např. Vozovna Kačerov 4:51 - Kačerov 4:55">
+        <input class="pole" id="vlStr" placeholder="Střídání (nepovinné), např. Budějovická 12:34" >
+        <input class="pole" id="vlZat" placeholder="Zatažení (nepovinné), např. Kačerov 22:10 - Vozovna Kačerov 22:15">
+        <textarea class="pole" id="vlSpoje" rows="12" spellcheck="false" style="font-family:monospace" placeholder="Spoje – každý spoj zvlášť, oddělené prázdným řádkem.
+Řádek = čas a zastávka, příjezd/odjezd lomítkem.
+
+5:02 Kačerov
+5:06 Budějovická
+5:15/5:16 Pankrác
+5:30 Smíchovské nádraží
+
+Linka 118
+5:40 Smíchovské nádraží
+6:05 Kačerov"></textarea>
+        <textarea class="pole" id="vlPozn" rows="3" placeholder="Poznámky"></textarea>
+        <label><input type="checkbox" id="vlVse" checked> Všechny zadané zastávky (jinak jen časové body)</label>
+      </div>
+      <button class="primary" id="vlBtn" style="width:100%;margin-top:8px">Stáhnout CUSTOM VJŘ (PDF)</button>
+      <div class="tsub" id="vlStav"></div>
+    </details>
+  </div>
+
   <div class="card">
     <div class="head"><h2>Export turnusů pro Palubák</h2></div>
     <p class="tsub" style="margin:0 0 8px">Stáhne soubor <b>turnusy_palubak.json</b>, který Palubák načte v Nastavení → Turnusy → <b>Načíst turnusy ze souboru</b>.
@@ -406,7 +447,7 @@ button.primary:disabled { opacity: .4; cursor: default; }
 
 <script>
 /* ====================== nastavení ====================== */
-const APP_VERZE = '2026-12-04.4';
+const APP_VERZE = '2026-12-12.1';
 // Sdílené účty (Firebase). Dokud je tu null, projetí se ukládají jen v telefonu.
 const FIREBASE_CONFIG = {
   apiKey: 'AIzaSyCVpNWZjaWiFGqe9aOJgjjY_9Ri1UOc6FE',
@@ -1913,6 +1954,7 @@ if (typeof document !== 'undefined') (function () {
     });
     $('kopirovat').addEventListener('click', kopiruj);
     $('vjrBtn').addEventListener('click', vjrExport);
+    vlInit();
     $('vjrProv').addEventListener('input', vjrUkazTrasy);
     $('vjrStr').addEventListener('input', vjrUkazTrasy);
     $('vjrPismaBtn').addEventListener('click', () => $('vjrPismaSoubor').click());
@@ -3660,6 +3702,119 @@ if (typeof document !== 'undefined') (function () {
     } catch (e) {
       $('vjrStav').textContent = 'Nepodařilo se: ' + (e && e.message || e) + ' (napoprvé je potřeba internet).';
     } finally { $('vjrBtn').disabled = false; }
+  }
+
+  /* ---------- CUSTOM VJŘ: linka, zastávky, časy a poznámky zadané ručně ---------- */
+  const VL_POLE = ['vlLinka', 'vlPoradi', 'vlStyl', 'vlDen', 'vlFirma', 'vlProv', 'vlTyp', 'vlOd', 'vlGraf', 'vlVyj', 'vlStr', 'vlZat', 'vlSpoje', 'vlPozn'];
+  function vlInit() {
+    const ul = nactiJson('vjrCustom', {});
+    for (const id of VL_POLE) { if (ul[id] != null) $(id).value = ul[id]; $(id).addEventListener('change', vlUloz); }
+    if (ul.vlVse != null) $('vlVse').checked = ul.vlVse;
+    $('vlVse').addEventListener('change', vlUloz);
+    $('vlBtn').addEventListener('click', vlExport);
+    const vid = () => { $('vlCard').hidden = jeBezVjr(); };
+    vid(); setInterval(vid, 2000);   // práva se načítají až po přihlášení
+  }
+  function vlUloz() {
+    const o = { vlVse: $('vlVse').checked };
+    for (const id of VL_POLE) o[id] = $(id).value;
+    ls.set('vjrCustom', JSON.stringify(o));
+  }
+  // text spojů -> { spoje: {id: spoj}, s: [id…] }; časy v minutách (přes půlnoc +1440)
+  function vlParse(text, linkaDef) {
+    const casM = (h, m) => +h * 60 + +m;
+    const bloky = String(text).replace(/\r/g, '').split(/\n\s*\n/).map((b) => b.split('\n').map((x) => x.replace(/[;\t]+/g, ' ').trim()).filter(Boolean)).filter((b) => b.length);
+    const spoje = {}, s = [];
+    let linka = linkaDef, predOdj = null;
+    bloky.forEach((b, bi) => {
+      const t = [];
+      let posl = null;
+      for (const r of b) {
+        const ml = r.match(/^linka\s*[:=]?\s*(\S+)$/i);
+        if (ml) { linka = ml[1]; continue; }
+        const CAS = '(\\d{1,2})[:.](\\d{2})(?:\\s*/\\s*(\\d{1,2})[:.](\\d{2}))?';
+        let m = r.match(new RegExp('^' + CAS + '\\s+(.+)$')), jm, a, d;
+        if (m) { jm = m[5]; a = casM(m[1], m[2]); d = m[3] != null ? casM(m[3], m[4]) : a; }
+        else if ((m = r.match(new RegExp('^(.+?)\\s+' + CAS + '$')))) { jm = m[1]; a = casM(m[2], m[3]); d = m[4] != null ? casM(m[4], m[5]) : a; }
+        else throw new Error(`spoj ${bi + 1}: nerozumím řádku „${r}“ (má být čas a zastávka, např. 5:02 Kačerov)`);
+        // posun přes půlnoc: v rámci spoje časy nesmí klesat, mezi spoji smí začít až 2 h před předchozím
+        const zaklad = posl != null ? posl : (predOdj != null ? predOdj - 120 : -Infinity);
+        while (a < zaklad) { a += 1440; d += 1440; }
+        while (d < a) d += 1440;
+        t.push([jm.trim(), a, d]); posl = d;
+      }
+      if (!t.length) return;
+      if (t.length < 2) throw new Error(`spoj ${bi + 1}: potřebuje aspoň 2 zastávky`);
+      if (!linka) throw new Error('vyplň číslo linky');
+      t[0][1] = null; t[t.length - 1][2] = null;   // výchozí zastávka jen odjezd, konečná jen příjezd
+      const id = 'c:' + bi;
+      spoje[id] = { linka: String(linka), dopravce: '', z: t[0][0], odj: t[0][2], do: t[t.length - 1][0], prij: t[t.length - 1][1], t, dny: [] };
+      s.push(id); predOdj = t[0][2];
+    });
+    if (!s.length) throw new Error('zadej aspoň jeden spoj');
+    return { spoje, s };
+  }
+  async function vlExport() {
+    vlUloz();
+    const st = $('vlStav'), v = (id) => $(id).value.trim();
+    if (jeBezVjr()) { st.textContent = 'Export VJŘ není pro tento účet povolen.'; return; }
+    let data;
+    try { data = vlParse($('vlSpoje').value, v('vlLinka')); } catch (e) { st.textContent = 'Chyba: ' + e.message; return; }
+    const { spoje, s } = data;
+    const linka = v('vlLinka') || spoje[s[0]].linka, poradi = v('vlPoradi') || '1';
+    const den = v('vlDen');
+    const maska = { 'Pracovní den': [1, 1, 1, 1, 1, 0, 0], 'Sobota': [0, 0, 0, 0, 0, 1, 0], 'Neděle': [0, 0, 0, 0, 0, 0, 1], 'Sobota+Neděle': [0, 0, 0, 0, 0, 1, 1] }[den].map(Boolean);
+    const o = { o: `${linka}/${poradi}`, kmen: linka, poradi, s, maska, d: den, data: new Set([0, 1, 2, 3, 4, 5, 6]), dopravci: [] };
+    const styl = v('vlStyl'), tram = styl === 'tram';
+    const opt = { vsechny: $('vlVse').checked, styl: tram ? 'tram' : 'bus', typDne: den, typVozu: v('vlTyp'), platiOd: v('vlOd'), cisGraf: v('vlGraf'), poznamky: $('vlPozn').value.replace(/\s+$/, '') };
+    opt.firma = v('vlFirma') || 'Dopravní podnik hlavního města Prahy a.s.';
+    opt.dpp = styl === 'dppbus' || (tram && /Dopravní podnik hlavního města Prahy/i.test(opt.firma));
+    opt.provozovna = v('vlProv');
+    opt.ois = `${linka} ${String(poradi).padStart(2, '0')} ${den === 'Neděle' ? '03' : /Sobota/.test(den) ? '02' : '01'}`;
+    const sp = s.map((t) => spoje[t]).sort((a, b) => a.odj - b.odj), ids = s.slice().sort((a, b) => spoje[a].odj - spoje[b].odj);
+    // výjezd / střídání / zatažení: řádky na listech u prvního / příslušného / posledního spoje
+    const casy = (txt) => [...String(txt).matchAll(/(\d{1,2})[:.](\d{2})/g)].map((m) => +m[1] * 60 + +m[2]);
+    const p0 = sp[0].odj, kN = sp[sp.length - 1].prij;
+    const doRozsahu = (m) => { while (m < p0 - 180) m += 1440; return m; };
+    opt.trasy = [];
+    if (v('vlVyj')) opt.trasy.push({ nadpis: 'Výjezd', tid: ids[0], text: v('vlVyj') });
+    let S = null;
+    if (v('vlStr')) {
+      const c = casy(v('vlStr')); S = c.length ? doRozsahu(c[c.length - 1]) : null;
+      let tidS = ids[0]; if (S != null) for (const t of ids) if (spoje[t].odj <= S) tidS = t;
+      opt.trasy.push({ nadpis: 'Střídání', tid: tidS, text: v('vlStr') });
+      if (S != null) opt.stridaniMin = S;
+    }
+    if (v('vlZat')) opt.trasy.push({ nadpis: 'Zatažení', tid: ids[ids.length - 1], text: v('vlZat') });
+    // směny: od výjezdu (nebo 1. odjezdu) do zatažení (nebo posledního příjezdu) + příprava jako u DPP
+    const cv = casy(v('vlVyj')), cz = casy(v('vlZat'));
+    const tVyj = cv.length ? doRozsahu(cv[0]) : p0;
+    let tZat = cz.length ? doRozsahu(cz[cz.length - 1]) : kN; if (tZat < kN) tZat = kN;
+    const jizdy = [[tVyj, p0], [kN, tZat]];
+    sp.forEach((x, i) => { jizdy.push([x.odj, x.prij]); if (i && sp[i - 1].do !== x.z && x.odj > sp[i - 1].prij) jizdy.push([sp[i - 1].prij, x.odj]); });
+    const rizeni = (od, doo) => jizdy.reduce((sum, [a, b]) => sum + Math.max(0, Math.min(b, doo) - Math.max(a, od)), 0);
+    const hm = (m) => `${Math.floor(m / 60)}:${String(m % 60).padStart(2, '0')}`;
+    const [PRED, PO] = tram ? [20, 10] : [24, 20];
+    const smena = (nazev, od, doo, pred, po) => { const r = rizeni(od, doo); return { nazev, delka: hm(doo - od + pred + po), rizeni: hm(r), nerizeni: hm(doo - od - r) }; };
+    if (S != null && S > tVyj && S < tZat) {
+      const cel = smena('celkem', tVyj, tZat, PRED, PO);
+      opt.smeny = [smena('1. směna', tVyj, S, PRED, 0), smena('2. směna', S, tZat, 0, PO), cel];
+    } else { const s1 = smena('1. směna', tVyj, tZat, PRED, PO); opt.smeny = [s1, { ...s1, nazev: 'celkem' }]; }
+    // obraty na konečných pro zadní stranu
+    const ob = {};
+    for (let i = 1; i < sp.length; i++) { const a = sp[i - 1], b = sp[i]; const d = b.odj - a.prij; if (a.do === b.z && d >= 1 && d <= 30) ob[a.do] = ob[a.do] == null ? d : Math.min(ob[a.do], d); }
+    opt.obraty = ob;
+    $('vlBtn').disabled = true; st.textContent = 'Připravuji PDF…';
+    try {
+      await vjrNactiKnihovny();
+      const doc = vjrPdf(o, spoje, opt);
+      const typ = { 'Pracovní den': 'PD', 'Sobota+Neděle': 'SONE', 'Sobota': 'SO', 'Neděle': 'NE' }[den] || 'X';
+      const jm = `VJR_${linka}_${poradi}_${typ}_custom.pdf`.replace(/[\/\\:*?"<>|\s]/g, '_');
+      doc.save(jm);
+      st.textContent = `Staženo: ${jm} (${s.length} ${s.length === 1 ? 'spoj' : s.length < 5 ? 'spoje' : 'spojů'})`;
+    } catch (e) {
+      st.textContent = 'Nepodařilo se: ' + (e && e.message || e) + ' (napoprvé je potřeba internet).';
+    } finally { $('vlBtn').disabled = false; }
   }
 
   function nahled() {
