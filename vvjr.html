@@ -447,7 +447,7 @@ Linka 118
 
 <script>
 /* ====================== nastavení ====================== */
-const APP_VERZE = '2026-12-12.1';
+const APP_VERZE = '2026-12-14.1';
 // Sdílené účty (Firebase). Dokud je tu null, projetí se ukládají jen v telefonu.
 const FIREBASE_CONFIG = {
   apiKey: 'AIzaSyCVpNWZjaWiFGqe9aOJgjjY_9Ri1UOc6FE',
@@ -2799,13 +2799,14 @@ if (typeof document !== 'undefined') (function () {
       if (evc) { spzMapa[evc] = spz; ulozSpzMapu(); const r = rozlozKlic(evc); return kartaVozu(r.c, spz, r.t); }
       box.innerHTML = `<div class="vcard">
         <div class="evc">${esc(spz)}</div>
-        <div class="tsub">Tuhle SPZ zatím nikdo nepřiřadil k vozu. Zadejte ev. č. – najdete ho na
-          <a class="link" href="${esc(SA_URL(spz))}" target="_blank" rel="noopener">Seznamu autobusů</a>.</div>
-        <input type="text" id="spzEvc" class="pole" placeholder="Ev. č. vozu" inputmode="numeric" style="margin-top:8px">
+        <div class="tsub">Tuhle SPZ zatím nikdo nepřiřadil k vozu. Pokud má vůz ev. č., doplňte ho (najdete ho na
+          <a class="link" href="${esc(SA_URL(spz))}" target="_blank" rel="noopener">Seznamu autobusů</a>). Vůz bez ev. č. se zapíše jen pod SPZ.</div>
+        <input type="text" id="spzEvc" class="pole" placeholder="Ev. č. vozu (nepovinné)" inputmode="numeric" style="margin-top:8px">
         <button class="primary" id="spzPokracovat">Pokračovat</button></div>`;
       const dal = () => {
         const e = normEvc($('spzEvc').value);
-        if (!e || jeSpz(e)) { toast('Zadejte ev. č. vozu'); return; }
+        if (e && jeSpz(e)) { toast('Do ev. č. patří číslo vozu, ne SPZ'); return; }
+        if (!e) { cekajiciSpz = ''; kartaVozu(spz, spz, ''); return; }   // vůz bez ev. č. → klíčem je SPZ
         cekajiciSpz = spz; $('projetiEvc').value = e; hledejProjeti();
       };
       $('spzPokracovat').addEventListener('click', dal);
@@ -2877,12 +2878,13 @@ if (typeof document !== 'undefined') (function () {
     const duplicita = typy.size > 1;
     const dopravce = (p && p.d) || (ted && ted.dopravce) || zname[evc] || '';
     const spzVozu = spzZadana || (p && p.s) || spzMapa[evc] || '';
+    const bezEvc = jeSpz(cislo) && normSpz(cislo) === cislo;   // vůz bez ev. č. – identifikuje ho SPZ
     const obehNazev = ted && ted.obeh ? ((R && R.obehy.find((x) => x.o.toUpperCase() === ted.obeh)) || { o: ted.obeh }).o : '';
     const stavVozu = ted ? `Teď v provozu${obehNazev ? ' · oběh ' + esc(obehNazev) : ''}`
       : zname[evc] ? 'Teď nejede (aplikace ho už dřív viděla)' : (live ? 'V datech Golemia teď není' : 'Golemio nenačteno – dopravce doplňte ručně');
     box.innerHTML = `<div class="vcard">
       <div class="evc">${trakce === 'T' ? esc(cislo) : `<a class="link" href="${esc(SA_URL(cislo))}" target="_blank" rel="noopener">${esc(cislo)}</a>`}
-        <span class="tsub" id="kartaSpz" style="font-size:15px;font-weight:400">${spzVozu ? 'SPZ ' + esc(spzVozu) : ''}</span></div>
+        <span class="tsub" id="kartaSpz" style="font-size:15px;font-weight:400">${bezEvc ? 'SPZ · vůz bez ev. č.' : spzVozu ? 'SPZ ' + esc(spzVozu) : ''}</span></div>
       <div class="chips" id="kartaTrakce" style="margin:6px 0">${Object.entries(TRAKCE).map(([k, n]) =>
         `<button class="chip" data-t="${k}" aria-pressed="${k === trakce}">${n}</button>`).join('')}</div>
       ${duplicita ? `<div class="tsub err" style="margin-bottom:4px">Číslo ${esc(cislo)} má víc vozů (${[...typy].map((x) => TRAKCE[x].toLowerCase()).join(', ')}) – vyberte trakci.</div>` : ''}
@@ -2891,7 +2893,7 @@ if (typeof document !== 'undefined') (function () {
              <div class="tok" style="margin-top:8px"><button class="sec" id="projetiUpravit" style="flex:1" ${jeBlokovany() ? 'disabled' : ''}>Upravit oběh</button>
                <button class="sec" id="projetiZrusit">Zrušit projetí</button></div>`
           : `<input type="text" id="projetiDopravce" list="dopravciList" placeholder="Dopravce" value="${esc(dopravce)}">
-             <input type="text" id="projetiSpz" placeholder="SPZ (nepovinné)" value="${esc(spzVozu)}" autocapitalize="characters" style="margin-top:0">
+             <input type="text" id="projetiSpz" placeholder="SPZ (nepovinné)" value="${esc(spzVozu)}" autocapitalize="characters" style="margin-top:0" ${bezEvc ? 'hidden' : ''}>
              <input type="text" id="projetiObeh" list="obehyList" placeholder="Oběh (nepovinné), např. 347/17" value="${esc(obehNazev)}" autocapitalize="characters" style="margin-top:0">
              <datalist id="obehyList">${R ? [...new Set(R.obehy.map((x) => x.o))].map((x) => `<option value="${esc(x)}">`).join('') : ''}</datalist>
              <datalist id="dopravciList">${[...new Set([...Object.values(zname), ...Object.values(projete).map((x) => x.d)].filter(Boolean))].sort().map((d) => `<option value="${esc(d)}">`).join('')}</datalist>
@@ -2916,7 +2918,7 @@ if (typeof document !== 'undefined') (function () {
       toast(`Projetí vozu ${popisKlice(evc)} zrušeno · celkem ${Object.keys(projete).length}`);
     });
     else $('projetiZapsat').addEventListener('click', async () => {
-      const spzNova = normSpz($('projetiSpz').value);
+      const spzNova = bezEvc ? cislo : normSpz($('projetiSpz').value);
       if (spzNova && !jeSpz(spzNova)) { toast('SPZ nevypadá správně (např. 1AB 2345)'); return; }
       const zaznam = { d: $('projetiDopravce').value.trim(), t: dnesIso(), o: $('projetiObeh').value.trim().toUpperCase().replace(/\s+/g, '/'), s: spzNova };
       $('projetiZapsat').disabled = true;
@@ -2928,7 +2930,7 @@ if (typeof document !== 'undefined') (function () {
       toast(`Zapsáno! Celkem máte ${pocetVozu(Object.keys(projete).length)}.`);
     });
     // SPZ ze společného seznamu (když ji telefon ještě nezná)
-    if (cloud.user && !spzVozu) cloudVuz(evc).then((v) => {
+    if (cloud.user && !spzVozu && !bezEvc) cloudVuz(evc).then((v) => {
       if (!v || !v.spz || kartaEvc !== evc) return;
       spzMapa[evc] = v.spz; ulozSpzMapu();
       if ($('kartaSpz')) $('kartaSpz').textContent = 'SPZ ' + v.spz;
