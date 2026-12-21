@@ -447,7 +447,7 @@ Linka 118
 
 <script>
 /* ====================== nastavení ====================== */
-const APP_VERZE = '2026-12-14.1';
+const APP_VERZE = '2026-12-21.1';
 // Sdílené účty (Firebase). Dokud je tu null, projetí se ukládají jen v telefonu.
 const FIREBASE_CONFIG = {
   apiKey: 'AIzaSyCVpNWZjaWiFGqe9aOJgjjY_9Ri1UOc6FE',
@@ -755,8 +755,9 @@ async function zpracuj(blob, turnusy, odData, progress = () => {}) {
       if (!najdiTurnus(turnusy, t)) turnusy[t] = nazev(t) === kmen ? [v[0]] : [v[0], kmen];
     }
   }
+  const nepr = {};          // spoje bez pořadí: trip_id -> { route, dny, prvni/poslední zastávka a časy } (kontrola úplnosti oběhů)
   for (const [tid, route, sid, aktivni] of kandidati) {
-    if (!najdiTurnus(turnusy, tid)) { bezPoradi++; continue; }
+    if (!najdiTurnus(turnusy, tid)) { bezPoradi++; nepr[tid] = { route, dny: aktivni, q0: 1e9, q1: -1 }; continue; }
     const [linka, dopravce] = linky[route] || [route, ''];
     spoje[tid] = { linka, dopravce, sid, dny: aktivni, t: [], blok: blokSpoje[tid] || '' };
   }
@@ -770,10 +771,16 @@ async function zpracuj(blob, turnusy, odData, progress = () => {}) {
       return;
     }
     // rychlý filtr: trip_id bývá v prvním sloupci
-    if (iT === 0) { const c = l.indexOf(','); if (!spoje[l.slice(0, c)]) return; }
+    if (iT === 0) { const c = l.indexOf(','); const t0 = l.slice(0, c); if (!spoje[t0] && !nepr[t0]) return; }
     const v = csvRadek(l);
     const s = spoje[v[iT]];
-    if (!s) return;
+    if (!s) {
+      const u = nepr[v[iT]]; if (!u) return;
+      const q = +v[iQ];
+      if (q < u.q0) { u.q0 = q; u.zid = v[iS]; u.odj = minuty(v[iD] || '') ?? minuty(v[iA] || ''); }
+      if (q > u.q1) { u.q1 = q; u.did = v[iS]; u.prij = minuty(v[iA] || '') ?? minuty(v[iD] || ''); }
+      return;
+    }
     s.t.push([+v[iQ], v[iS], minuty(v[iA] || ''), minuty(v[iD] || '')]);
   }, (f) => progress('Čtu jízdní řády (stop_times)…', f));
 
@@ -888,9 +895,81 @@ async function zpracuj(blob, turnusy, odData, progress = () => {}) {
     o.prvni = Math.min(...o.data);
     o.dopravci = [...new Set(o.s.map((t) => spoje[t].dopravce).filter(Boolean))];
   }
+  // ---- jen úplné oběhy ----
+  // Oběh je neúplný, když vůz skončí spoj v zastávce A a další spoj začíná jinde (B) a mezitím odjíždí z A spoj
+  // téže linky, který Golemio ještě nikomu nepřiřadil – ten (a možná další) v oběhu chybí.
+  // Neúplné varianty a varianty, které jsou jen částí jiné varianty téhož oběhu, se nezobrazí.
+  const zNazev = (id) => zastavky[id] || id;
+  const odjZ = new Map();     // název zastávky -> [spoje bez pořadí, které z ní odjíždějí]
+  for (const u of Object.values(nepr)) {
+    if (u.q1 < 0 || u.odj == null) continue;
+    u.linka = (linky[u.route] || [u.route])[0]; u.z = zNazev(u.zid);
+    if (!odjZ.has(u.z)) odjZ.set(u.z, []);
+    odjZ.get(u.z).push(u);
+  }
+  let skryto = 0;
+  const DEPO = /^(vozovna|depo|garáže|garáž|ústřední dílny|areál)/i;
+  // Golemio občas nahlásí spoj pod cizím pořadím (vůz, který byl zrovna jinde). Takový spoj se z oběhu vyřadí:
+  // ze dvou časově se překrývajících spojů zůstane ten, který na sousední spoje navazuje (končí/začíná ve stejné zastávce).
+  for (const o of vysledek) {
+    let vyr = 0;
+    for (let i = 0; i + 1 < o.s.length;) {
+      const a = spoje[o.s[i]], b = spoje[o.s[i + 1]];
+      if (b.odj >= a.prij - 2) { i++; continue; }
+      const p = i > 0 ? spoje[o.s[i - 1]] : null, n = i + 2 < o.s.length ? spoje[o.s[i + 2]] : null;
+      const sk = (x) => (p ? (p.do === x.z) : 0) + (n ? (x.do === n.z) : 0);
+      const pryc = sk(a) > sk(b) ? i + 1 : i;
+      o.s.splice(pryc, 1); vyr++;
+      if (i > 0) i--;
+    }
+    if (vyr > 2) o.neuplny = true;
+  }
+  for (const o of vysledek) {
+    const ls = new Set(o.s.map((t) => String(spoje[t].linka)));
+    const dnyO = [...o.data];
+    for (let i = 0; i + 1 < o.s.length && !o.neuplny; i++) {
+      const a = spoje[o.s[i]], b = spoje[o.s[i + 1]];
+      if (b.odj < a.prij - 2) { o.neuplny = true; break; }   // spoje se časově překrývají – jeden vůz je jet nemůže
+      if (DEPO.test(a.do) || DEPO.test(b.z)) continue;          // vůz mezitím stojí v depu / vozovně
+      const stejna = a.do === b.z;
+      if (stejna && b.odj - a.prij <= 60) continue;           // krátká přestávka na konečné
+      const pos = a.posun ? 1440 : 0;
+      for (const u of odjZ.get(a.do) || []) {
+        if (!ls.has(String(u.linka))) continue;
+        const uo = u.odj + pos;
+        if (uo < a.prij - 1 || uo >= b.odj - (stejna ? 30 : 0)) continue;
+        if (!dnyO.some((d) => u.dny.includes(d))) continue;
+        o.neuplny = true; break;
+      }
+    }
+  }
+  // pokrytí: linka má v daný den nasbírané skoro všechny spoje – jinak data oběhů toho dne nejsou úplná
+  const pokr = new Map();   // "linka|den" -> [s pořadím, bez pořadí]
+  const pk = (l, d) => { const k = l + '|' + d; if (!pokr.has(k)) pokr.set(k, [0, 0]); return pokr.get(k); };
+  for (const s of Object.values(spoje)) if (!s.posun) for (const d of s.dny) pk(String(s.linka), d)[0]++;
+  for (const u of Object.values(nepr)) if (u.linka != null) for (const d of u.dny) pk(String(u.linka), d)[1]++;
+  const POKRYTI = 0.9;
+  for (const o of vysledek) {
+    if (o.neuplny) continue;
+    const ls = [...new Set(o.s.map((t) => String(spoje[t].linka)))];
+    const ok = [...o.data].filter((d) => ls.every((l) => { const p = pokr.get(l + '|' + d); return !p || p[0] / (p[0] + p[1]) >= POKRYTI; }));
+    if (!ok.length) o.neuplny = true;
+  }
+  const podpis = (t) => { const x = spoje[t]; return x.linka + '|' + (x.odj % 1440) + '|' + x.z; };
+  const mnoz = new Map();
+  for (const o of vysledek) { const k = o.kmen + '/' + o.poradi; if (!mnoz.has(k)) mnoz.set(k, []); mnoz.get(k).push(o); }
+  for (const vs of mnoz.values()) for (const o of vs) {
+    if (o.neuplny) continue;
+    const S = o.s.map(podpis);
+    if (vs.some((x) => { if (x === o || x.neuplny || x.s.length <= o.s.length) return false; const X = new Set(x.s.map(podpis)); return S.every((t) => X.has(t)); })) o.castecny = true;
+  }
+  const uplne = vysledek.filter((o) => !o.neuplny && !o.castecny);
+  skryto = vysledek.length - uplne.length;
+  const skryteNazvy = new Set(vysledek.filter((o) => o.neuplny || o.castecny).map((o) => o.o.toUpperCase()));
+  vysledek.length = 0; vysledek.push(...uplne);
   vysledek.sort((a, b) => prirozene(a.kmen, b.kmen) || prirozene(a.poradi, b.poradi)
     || a.maska.map((x) => x ? 0 : 1).join('').localeCompare(b.maska.map((x) => x ? 0 : 1).join('')) || a.prvni - b.prvni);
-  return { spoje, obehy: vysledek, bezPoradi, od: dny[0].n, do: dny[dny.length - 1].n };
+  return { spoje, obehy: vysledek, bezPoradi, skryto, skryteNazvy, od: dny[0].n, do: dny[dny.length - 1].n };
 }
 
 // všechny spoje jedné linky v daný den (pro Editor oběhů)
@@ -2028,7 +2107,8 @@ if (typeof document !== 'undefined') (function () {
     varianty = R.obehy.filter((o) => o.o.toUpperCase() === q);
     if (!varianty.length) {
       obeh = null;
-      $('varianty').innerHTML = '';
+      $('varianty').innerHTML = R.skryteNazvy && R.skryteNazvy.has(q)
+        ? `<p style="margin:8px 0;opacity:.75">Oběh ${esc(q)} zatím nemá nasbírané všechny spoje (nový jízdní řád nebo chybějící data z Golemia). Vozák se ukáže, až bude kompletní – sběr běží nepřetržitě.</p>` : '';
       $('spojeCard').hidden = true; $('nahledCard').hidden = true; $('vjrCard').hidden = true; stavLista();
       return;
     }
