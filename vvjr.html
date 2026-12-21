@@ -59,6 +59,8 @@ input[type=checkbox] { width: 20px; height: 20px; accent-color: var(--accent); m
 .head .meta { color: var(--muted); font-size: 13px; }
 .all { padding: 8px 0 10px; border-bottom: 1px solid var(--line); width: 100%; font-weight: 600; }
 .trip { border-bottom: 1px solid var(--line); }
+.neuplny { margin: 6px 0 8px; padding: 8px 10px; border-radius: 8px; background: #fff4d6; color: #6b4e00; font-size: 13px; }
+.mezera { padding: 6px 10px; border-bottom: 1px solid var(--line); background: #fff4d6; color: #6b4e00; font-size: 13px; font-weight: 600; }
 .trip:last-child { border-bottom: 0; }
 .trow { display: flex; align-items: flex-start; gap: 10px; padding: 10px 0; }
 .trow > input { margin-top: 1px; }
@@ -200,6 +202,7 @@ button.primary:disabled { opacity: .4; cursor: default; }
 
   <div class="card" id="spojeCard" hidden>
     <div class="head"><h2 id="nazev"></h2><span class="meta"><span id="pocet"></span> <button class="link" id="historieBtn">Historie vypravení</button> <button class="link" id="upravitObeh" hidden>✎ Upravit</button></span></div>
+    <div id="neuplnyInfo" class="neuplny" hidden></div>
     <div class="tsub" id="obehLive"></div>
     <div class="hist" id="historie" hidden></div>
     <label class="all"><input type="checkbox" id="vse"> Označit vše</label>
@@ -447,7 +450,7 @@ Linka 118
 
 <script>
 /* ====================== nastavení ====================== */
-const APP_VERZE = '2026-12-21.1';
+const APP_VERZE = '2026-12-21.2';
 // Sdílené účty (Firebase). Dokud je tu null, projetí se ukládají jen v telefonu.
 const FIREBASE_CONFIG = {
   apiKey: 'AIzaSyCVpNWZjaWiFGqe9aOJgjjY_9Ri1UOc6FE',
@@ -625,15 +628,19 @@ function najdiTurnus(turnusy, tid) {
   const rucne = () => { const r = TURNUS_RUCNE[m[1]]; if (r) turnusy[tid] = r; return r || null; };
   let z = turnusyZaklady.get(turnusy);
   if (!z) {
-    z = new Map();
+    z = new Map(); z.verze = new Set();
     for (const k of Object.keys(turnusy)) {
       const x = /^(\d+_\d+)_(\d{6})$/.exec(k);
       if (!x) continue;
+      z.verze.add(x[1].split('_')[0] + '|' + x[2]);
       const b = z.get(x[1]);
       if (!b || x[2] > b[0]) z.set(x[1], [x[2], turnusy[k]]);
     }
     turnusyZaklady.set(turnusy, z);
   }
+  // Tuhle verzi JŘ linky už Golemio sbírá -> pořadí se bere jen z jejích vlastních dat, ne ze starého JŘ
+  // (nový JŘ často přeskládá oběhy; spoje, které ještě nejely, se v oběhu ukážou jako chybějící, ne špatně).
+  if (z.verze.has(m[1].split('_')[0] + '|' + m[2])) return rucne();
   const b = z.get(m[1]);
   if (!b) return rucne();
   turnusy[tid] = b[1];   // dál se spoj hledá rovnou pod novým ID
@@ -917,19 +924,21 @@ async function zpracuj(blob, turnusy, odData, progress = () => {}) {
       const a = spoje[o.s[i]], b = spoje[o.s[i + 1]];
       if (b.odj >= a.prij - 2) { i++; continue; }
       const p = i > 0 ? spoje[o.s[i - 1]] : null, n = i + 2 < o.s.length ? spoje[o.s[i + 2]] : null;
-      const sk = (x) => (p ? (p.do === x.z) : 0) + (n ? (x.do === n.z) : 0);
-      const pryc = sk(a) > sk(b) ? i + 1 : i;
+      const sk = (x, t) => (p ? (p.do === x.z) : 0) + (n ? (x.do === n.z) : 0) + (turnusNahrada.has(String(t).split('~')[0]) ? 0 : 3);
+      const pryc = sk(a, o.s[i]) > sk(b, o.s[i + 1]) ? i + 1 : i;
       o.s.splice(pryc, 1); vyr++;
       if (i > 0) i--;
     }
-    if (vyr > 2) o.neuplny = true;
+    if (vyr > 2) o.spatny = true;
   }
   for (const o of vysledek) {
+    if (o.spatny) continue;
     const ls = new Set(o.s.map((t) => String(spoje[t].linka)));
     const dnyO = [...o.data];
-    for (let i = 0; i + 1 < o.s.length && !o.neuplny; i++) {
+    o.mezery = [];
+    for (let i = 0; i + 1 < o.s.length; i++) {
       const a = spoje[o.s[i]], b = spoje[o.s[i + 1]];
-      if (b.odj < a.prij - 2) { o.neuplny = true; break; }   // spoje se časově překrývají – jeden vůz je jet nemůže
+      if (b.odj < a.prij - 2) { o.spatny = true; break; }   // spoje se časově překrývají – jeden vůz je jet nemůže
       if (DEPO.test(a.do) || DEPO.test(b.z)) continue;          // vůz mezitím stojí v depu / vozovně
       const stejna = a.do === b.z;
       if (stejna && b.odj - a.prij <= 60) continue;           // krátká přestávka na konečné
@@ -939,7 +948,7 @@ async function zpracuj(blob, turnusy, odData, progress = () => {}) {
         const uo = u.odj + pos;
         if (uo < a.prij - 1 || uo >= b.odj - (stejna ? 30 : 0)) continue;
         if (!dnyO.some((d) => u.dny.includes(d))) continue;
-        o.neuplny = true; break;
+        o.neuplny = true; o.mezery.push(i); break;
       }
     }
   }
@@ -950,25 +959,27 @@ async function zpracuj(blob, turnusy, odData, progress = () => {}) {
   for (const u of Object.values(nepr)) if (u.linka != null) for (const d of u.dny) pk(String(u.linka), d)[1]++;
   const POKRYTI = 0.9;
   for (const o of vysledek) {
-    if (o.neuplny) continue;
+    if (o.spatny || o.neuplny) continue;
     const ls = [...new Set(o.s.map((t) => String(spoje[t].linka)))];
     const ok = [...o.data].filter((d) => ls.every((l) => { const p = pokr.get(l + '|' + d); return !p || p[0] / (p[0] + p[1]) >= POKRYTI; }));
-    if (!ok.length) o.neuplny = true;
+    if (!ok.length) { o.neuplny = true; o.malo = true; }
   }
   const podpis = (t) => { const x = spoje[t]; return x.linka + '|' + (x.odj % 1440) + '|' + x.z; };
   const mnoz = new Map();
   for (const o of vysledek) { const k = o.kmen + '/' + o.poradi; if (!mnoz.has(k)) mnoz.set(k, []); mnoz.get(k).push(o); }
+  // varianta, která je jen částí delší varianty téhož oběhu (část dne ještě nenasbíraná), se nezobrazí zvlášť
   for (const vs of mnoz.values()) for (const o of vs) {
-    if (o.neuplny) continue;
+    if (o.spatny) continue;
     const S = o.s.map(podpis);
-    if (vs.some((x) => { if (x === o || x.neuplny || x.s.length <= o.s.length) return false; const X = new Set(x.s.map(podpis)); return S.every((t) => X.has(t)); })) o.castecny = true;
+    const x = vs.find((x) => { if (x === o || x.spatny || x.castecny || x.s.length <= o.s.length) return false; const X = new Set(x.s.map(podpis)); return S.every((t) => X.has(t)); });
+    if (x) { o.castecny = true; for (const d of o.data) x.data.add(d); }
   }
-  const uplne = vysledek.filter((o) => !o.neuplny && !o.castecny);
+  const uplne = vysledek.filter((o) => !o.spatny && !o.castecny);
   skryto = vysledek.length - uplne.length;
-  const skryteNazvy = new Set(vysledek.filter((o) => o.neuplny || o.castecny).map((o) => o.o.toUpperCase()));
+  const skryteNazvy = new Set(vysledek.filter((o) => o.spatny).map((o) => o.o.toUpperCase()));
   vysledek.length = 0; vysledek.push(...uplne);
   vysledek.sort((a, b) => prirozene(a.kmen, b.kmen) || prirozene(a.poradi, b.poradi)
-    || a.maska.map((x) => x ? 0 : 1).join('').localeCompare(b.maska.map((x) => x ? 0 : 1).join('')) || a.prvni - b.prvni);
+    || a.maska.map((x) => x ? 0 : 1).join('').localeCompare(b.maska.map((x) => x ? 0 : 1).join('')) || (a.neuplny ? 1 : 0) - (b.neuplny ? 1 : 0) || a.prvni - b.prvni);
   return { spoje, obehy: vysledek, bezPoradi, skryto, skryteNazvy, od: dny[0].n, do: dny[dny.length - 1].n };
 }
 
@@ -2113,7 +2124,8 @@ if (typeof document !== 'undefined') (function () {
       return;
     }
     ls.set('obeh', varianty[0].o);
-    nastavVariantu(Math.max(0, varianty.findIndex((v) => v.data.has(0))));  // přednostně varianta, která jede dnes
+    const dnes = varianty.findIndex((v) => v.data.has(0) && !v.neuplny);
+    nastavVariantu(Math.max(0, dnes >= 0 ? dnes : varianty.findIndex((v) => v.data.has(0))));  // přednostně úplná varianta, která jede dnes
   }
 
   function klicObehu(tid) {
@@ -3105,7 +3117,7 @@ if (typeof document !== 'undefined') (function () {
     obeh = varianty[i];
     vybrane = new Set();
     $('varianty').innerHTML = varianty.length < 2 ? '' : varianty.map((v, j) =>
-      `<button class="chip" aria-pressed="${j === i}" data-i="${j}">${esc(v.d)}</button>`).join('');
+      `<button class="chip" aria-pressed="${j === i}" data-i="${j}">${esc(v.d)}${v.neuplny ? ' ⚠' : ''}</button>`).join('');
     $('varianty').querySelectorAll('.chip').forEach((b) => b.addEventListener('click', () => nastavVariantu(+b.dataset.i)));
     $('historie').hidden = true;
     kresliSpoje(); nahled(); dohledejVuz(obeh); nactiZaznamy(obeh); vjrNaplnit();
@@ -3219,6 +3231,10 @@ if (typeof document !== 'undefined') (function () {
     $('nazev').textContent = `Oběh PID ${obeh.o} (${obeh.d})${obeh.vlastni ? ' ✎' : ''}`;
     $('upravitObeh').hidden = !jeEditor();
     $('pocet').textContent = `${obeh.s.length} spojů`;
+    $('neuplnyInfo').hidden = !obeh.neuplny;
+    $('neuplnyInfo').textContent = obeh.mezery && obeh.mezery.length
+      ? `⚠ Neúplný oběh – Golemio zatím nenasbíral všechny spoje (nový JŘ nebo spoje, které ještě nejely). Chybějící místa jsou vyznačená, doplní se sama.`
+      : `⚠ Oběh možná není úplný – linka má zatím nasbíranou jen část spojů. Doplní se sám, jak budou spoje jezdit.`;
     const lo = live && live.obeh[obeh.o.toUpperCase()];
     const proc = live && live.dohledano[obeh.o.toUpperCase()];
     const odkazVozu = (v) => `<a class="link" href="${esc(SA_URL(v))}" target="_blank" rel="noopener">${esc(v)}</a>`;
@@ -3229,7 +3245,11 @@ if (typeof document !== 'undefined') (function () {
       : esc(`Vůz a dopravce: ${proc || 'oběh teď nejede'}`);
     if (live && lo && proc === 'hledám…') $('obehLive').innerHTML += ' · <span>dohledávám vozy u spojů…</span>';
     const otevrene = new Set([...document.querySelectorAll('.trip.open')].map((e) => e.dataset.t));
-    $('spoje').innerHTML = obeh.s.map((tid) => {
+    const mez = new Set(obeh.mezery || []);
+    const jeDepo = (x) => /^(vozovna|depo|garáže|garáž|ústřední dílny|areál)/i.test(x || '');
+    const S0 = S[obeh.s[0]], Sn = S[obeh.s[obeh.s.length - 1]];
+    const zacMez = obeh.malo && S0 && !jeDepo(S0.z), konMez = obeh.malo && Sn && !jeDepo(Sn.do);
+    $('spoje').innerHTML = obeh.s.map((tid, iSp) => {
       const s = S[tid], zt = String(tid).split('~')[0], vTed = live && live.trip[zt], vH = live && live.hist && live.hist[zt], vZ = ZAZN[zt], v = bezChyb(obeh.o, provozniDen(), vTed || vH || vZ);
       const sub = v ? [vTed ? 'teď jede' : (!vH && vZ ? 'zaznamenáno ' + esc(vZ[2] || '') : ''), v[0] ? 'vůz ' + String(v[0]).split('+').map(odkazVozu).join('+') : '', v[1] ? esc(v[1]) : ''].filter(Boolean).join(' · ') : '';
       const op = otevrene.has(tid);
@@ -3243,8 +3263,10 @@ if (typeof document !== 'undefined') (function () {
           </button>
         </div>
         <div class="route"${op ? '' : ' hidden'}>${op ? trasa(s) : ''}</div>
-      </div>`;
+      </div>${mez.has(iSp) ? `<div class="mezera">⚠ chybí spoj(e) od ${esc(s.do)} ${hhmm(s.prij)} – zatím nenasbíráno</div>` : ''}`;
     }).join('');
+    if (zacMez) $('spoje').insertAdjacentHTML('afterbegin', `<div class="mezera">⚠ před tímto spojem možná chybí spoje (výjezd zatím nenasbírán)</div>`);
+    if (konMez) $('spoje').insertAdjacentHTML('beforeend', `<div class="mezera">⚠ za tímto spojem možná chybí spoje (zátah zatím nenasbírán)</div>`);
     $('spoje').querySelectorAll('.trip').forEach((el) => {
       const tid = el.dataset.t;
       el.querySelector('input').addEventListener('change', (e) => { e.target.checked ? vybrane.add(tid) : vybrane.delete(tid); nahled(); });
