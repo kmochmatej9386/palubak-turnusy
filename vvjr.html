@@ -450,7 +450,7 @@ Linka 118
 
 <script>
 /* ====================== nastavení ====================== */
-const APP_VERZE = '2026-12-21.2';
+const APP_VERZE = '2026-12-21.3';
 // Sdílené účty (Firebase). Dokud je tu null, projetí se ukládají jen v telefonu.
 const FIREBASE_CONFIG = {
   apiKey: 'AIzaSyCVpNWZjaWiFGqe9aOJgjjY_9Ri1UOc6FE',
@@ -3952,8 +3952,8 @@ if (typeof document !== 'undefined') (function () {
         const pocet = dny.filter((d) => m[d]).length;
         if (!pocet) continue;
         const kod = kmen.slice(-3).padStart(3, '0') + por.padStart(2, '0') + typ;
-        // víc variant na jeden typ dne (po–čt / pá): vlastní úprava > víc dnů > jede dnes
-        const skore = (o.vlastni ? 100 : 0) + pocet * 2 + (m[dnes] && dny.includes(dnes) ? 1 : 0);
+        // víc variant na jeden typ dne (po–čt / pá): vlastní úprava > úplný oběh > víc dnů > jede dnes
+        const skore = (o.vlastni ? 100 : 0) + (o.neuplny ? 0 : 50) + pocet * 2 + (m[dnes] && dny.includes(dnes) ? 1 : 0);
         if (!vyber[kod] || skore > vyber[kod].skore) vyber[kod] = { o, skore };
       }
     }
